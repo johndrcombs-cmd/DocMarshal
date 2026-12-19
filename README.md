@@ -6,7 +6,7 @@
 
 **Turn a stack of scanned PDFs into organized fleet records.** DocMarshal is a Windows desktop app for reviewing DOT inspections, managing tool calibration and tracking employee training. It shows the page behind each suggestion so you can check the unit, date and destination before approving a copy.
 
-[**Download for Windows x64**](https://github.com/johndrcombs-cmd/DocMarshal/releases/download/v1.1.0b1/DocMarshal-Setup.exe) · [Beta 1 release notes and checksum](https://github.com/johndrcombs-cmd/DocMarshal/releases/tag/v1.1.0b1) · [Getting started](docs/GETTING_STARTED.md) · [20-second tour](assets/docmarshal-tour.mp4)
+[**Download for Windows x64**](https://github.com/johndrcombs-cmd/DocMarshal/releases/download/v1.1.0b2/DocMarshal-Setup.exe) · [Beta 2 release notes and checksum](https://github.com/johndrcombs-cmd/DocMarshal/releases/tag/v1.1.0b2) · [Getting started](docs/GETTING_STARTED.md) · [20-second tour](assets/docmarshal-tour.mp4)
 
 The beta installer is unsigned. It includes Python and a temporary practice workspace. Your documents stay in the folders you choose.
 

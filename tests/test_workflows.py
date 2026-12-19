@@ -779,3 +779,20 @@ def test_first_run_with_daily_backup_and_disabled_tabs(window, tmp_path, monkeyp
     assert not a.scanner_button.winfo_manager()
     assert a.binder_mode == "tools"
     a._on_window_close()
+
+def test_reopening_tabs_at_fixed_window_size_keeps_controls_visible(app):
+    # Reproduce the Windows runner's desktop cap even on a large local screen.
+    app.root.maxsize(1024, 768)
+    for width, height in ((1280, 820), (1600, 900), (1024, 768)):
+        app.root.geometry(f"{width}x{height}+8000+8000")
+        for tab, widgets in (
+            (app.sort_tab, [app.approve_button, app.type_box]),
+            (app.settings_tab, [app.settings_labels["scan_incoming"], app.settings_labels["unit_folders_root"]]),
+            (app.training_tab, [app.training_employee_table]),
+            (app.database_tab, [app.database_table]),
+        ):
+            app.navigation.select(tab)
+            settle(app)
+            for widget in widgets:
+                assert widget.winfo_ismapped(), (tab, widget, app.root.winfo_geometry())
+                assert 0 < widget.winfo_width() <= app.root.winfo_width()

@@ -91,6 +91,7 @@ from .training import (
 from .ui import DARK_THEME as _DEFAULT_THEME, UI_TOKENS, resolve_theme, resolve_ui_tokens
 from .ui_layout import (
     _rounded_rectangle,
+    sync_embedded_width,
     button_role_visuals,
     RoundedSurface,
     build_application_ui,
@@ -920,7 +921,7 @@ class DotReviewApp(SortWorkspace, DesktopExperience, Dashboard, Maintenance):
             canvas.configure(scrollregion=canvas.bbox("all"))
             self._bind_mouse_wheel_to_widget_tree(canvas, form)
         form.bind("<Configure>", update)
-        canvas.bind("<Configure>", lambda event: canvas.itemconfigure(window, width=event.width))
+        sync_embedded_width(canvas, window)
         self._bind_canvas_mouse_wheel(canvas)
         return form
 

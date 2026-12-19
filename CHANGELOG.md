@@ -1,5 +1,10 @@
 # Change log
 
+## 1.1.0b2 · Beta 2
+
+- Fixed a Windows rendering issue that could hide the approval controls when returning to Sort at an unchanged window size. Scrollable editors and checkbox lists now also refresh when a tab reopens.
+- Added a regression test that repeats tab changes with a 1024 × 768 desktop limit.
+
 ## 1.1.0b1 · Beta 1
 
 ### New

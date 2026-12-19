@@ -143,6 +143,14 @@ def install_rounded_ttk_elements(root, style: ttk.Style, theme: dict) -> None:
     root._docmarshal_style_images = images
 
 
+def sync_embedded_width(canvas, window):
+    """Re-map scrollable content even when switching tabs at the same size."""
+    def fit(_event):
+        canvas.itemconfigure(window, width=max(1, canvas.winfo_width()))
+    for event in ("<Map>", "<Configure>"):
+        canvas.bind(event, fit, add="+")
+
+
 class RoundedSurface(tk.Frame):
     """Canvas-backed rounded outer surface with one simple content frame."""
 
@@ -163,6 +171,9 @@ class RoundedSurface(tk.Frame):
         self.content = tk.Frame(self.canvas, background=self._fill, borderwidth=0, highlightthickness=0)
         self._window = self.canvas.create_window((padding, padding), window=self.content, anchor="nw")
         self.bind("<Configure>", self._redraw)
+        # Tk unmaps an embedded window when its notebook page is hidden. A
+        # remap at the same size does not send Configure on every desktop.
+        self.canvas.bind("<Map>", lambda _event: self._redraw(), add="+")
         if auto_height:
             self.content.bind("<Configure>", self._fit_content_height, add="+")
             self.after_idle(self._fit_content_height)
@@ -249,15 +260,12 @@ class CheckboxList(tk.Frame):
         )
         self._rows_window = self._canvas.create_window((0, 0), window=self._rows, anchor="nw")
         self._rows.bind("<Configure>", self._sync_scroll_region)
-        self._canvas.bind("<Configure>", self._sync_rows_width)
+        sync_embedded_width(self._canvas, self._rows_window)
         self._bind_mouse_wheel(self._canvas)
         self._bind_mouse_wheel(self._rows)
 
     def _sync_scroll_region(self, _event=None) -> None:
         self._canvas.configure(scrollregion=self._canvas.bbox("all"))
-
-    def _sync_rows_width(self, event) -> None:
-        self._canvas.itemconfigure(self._rows_window, width=max(1, event.width))
 
     def _on_mouse_wheel(self, event) -> str:
         if getattr(event, "num", None) == 4 or getattr(event, "delta", 0) > 0:
@@ -664,10 +672,7 @@ def _build_inspector(app, document_type_choices, document_type_labels, theme: di
         "<Configure>",
         lambda _event: app.inspector_canvas.configure(scrollregion=app.inspector_canvas.bbox("all")),
     )
-    app.inspector_canvas.bind(
-        "<Configure>",
-        lambda event: app.inspector_canvas.itemconfigure(inspector_window, width=event.width),
-    )
+    sync_embedded_width(app.inspector_canvas, inspector_window)
     app._bind_canvas_mouse_wheel(app.inspector_canvas)
     app.matched_unit_var = tk.StringVar()
     app.evidence_var = tk.StringVar()
