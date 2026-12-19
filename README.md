@@ -4,7 +4,9 @@
 
 # DocMarshal
 
-**Turn a stack of scanned PDFs into organized fleet records.** DocMarshal is a Windows desktop app for reviewing DOT inspections, managing tool calibration and tracking employee training. It shows the page behind each suggestion so you can check the unit, date and destination before approving a copy.
+**Track fleet records, tool calibration and employee training in one Windows app.** Open the dashboard to see which inspections are due, which tools need attention and who still needs a course.
+
+Review a scanned PDF against the source page before you approve a copy for a vehicle or tool. For a class, select everyone who attended and the topics covered. Approve attendance once to update each employee’s training record and archive the sign-in sheet.
 
 [**Download for Windows x64**](https://github.com/johndrcombs-cmd/DocMarshal/releases/download/v1.1.0b2/DocMarshal-Setup.exe) · [Beta 2 release notes and checksum](https://github.com/johndrcombs-cmd/DocMarshal/releases/tag/v1.1.0b2) · [Getting started](docs/GETTING_STARTED.md) · [20-second tour](assets/docmarshal-tour.mp4)
 
