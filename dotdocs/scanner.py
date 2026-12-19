@@ -50,16 +50,21 @@ def find_naps2_console() -> Path:
     raise ScannerError("NAPS2 Console is not installed or could not be found.")
 
 
-def build_scan_command(executable: str | Path, output: str | Path) -> list[str]:
+def build_scan_command(executable: str | Path, output: str | Path, *, profile=None) -> list[str]:
+    from .preferences import preferences
+    prefs = preferences(profile or {})
+    device = prefs["scanner_device"]
+    if not device:
+        raise ScannerError("Choose a scanner in Settings before scanning.")
     return [
         str(executable),
         "--noprofile",
-        "--driver", "twain",
-        "--device", DEFAULT_SCANNER_DEVICE,
-        "--source", "duplex",
+        "--driver", prefs["scanner_driver"],
+        "--device", device,
+        "--source", prefs["scanner_source"],
         "--pagesize", "letter",
-        "--dpi", "600",
-        "--bitdepth", "color",
+        "--dpi", prefs["scanner_dpi"],
+        "--bitdepth", prefs["scanner_color"],
         "--deskew",
         "--enableocr",
         "--ocrlang", "eng",
@@ -121,22 +126,32 @@ def _rollback_published_file(
 
 
 def _page_is_blank(page: fitz.Page) -> bool:
-    pixmap = page.get_pixmap(matrix=fitz.Matrix(0.5, 0.5), colorspace=fitz.csGRAY, alpha=False)
-    samples = memoryview(pixmap.samples)
-    dark_pixels = sum(value < 245 for value in samples)
-    return dark_pixels / max(1, len(samples)) < 0.005
+    if page.get_text("text").strip() or page.first_annot or page.first_widget:
+        return False
+    pixmap = page.get_pixmap(matrix=fitz.Matrix(1, 1), colorspace=fitz.csGRAY, alpha=False)
+    return pixmap.samples.count(b"\xff") == pixmap.width * pixmap.height
 
 
-def _page_groups(source: Path, mode: str) -> list[list[int]]:
+def _page_groups(source: Path, mode: str, *, choose_separators=None) -> list[list[int]]:
     with fitz.open(source) as document:
         if mode == SCAN_MODE_COMBINED:
             return [list(range(document.page_count))]
         if mode == SCAN_MODE_EACH_PAGE:
             return [[index] for index in range(document.page_count)]
-        groups: list[list[int]] = []
-        current: list[int] = []
-        for index, page in enumerate(document):
-            if _page_is_blank(page):
+        separators = {index for index, page in enumerate(document) if _page_is_blank(page)}
+        if choose_separators:
+            previews = []
+            for page in document:
+                scale = min(175 / page.rect.width, 218 / page.rect.height)
+                previews.append(page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False).tobytes("png"))
+            selected = choose_separators(previews, separators)
+            if selected is None:
+                raise ScannerError("Split cancelled. The complete scan is in Scan Originals.")
+            separators = set(selected)
+        groups = []
+        current = []
+        for index in range(document.page_count):
+            if index in separators:
                 if current:
                     groups.append(current)
                     current = []
@@ -156,8 +171,9 @@ def _write_page_group(source: Path, page_indexes: list[int], output: Path) -> No
         split.save(output)
 
 
-def _publish_scan_outputs(source: Path, incoming: Path, timestamp: str, mode: str, staging: Path) -> list[Path]:
-    groups = _page_groups(source, mode)
+def _publish_scan_outputs(source: Path, incoming: Path, timestamp: str, mode: str, staging: Path,
+                          *, choose_separators=None) -> list[Path]:
+    groups = _page_groups(source, mode, choose_separators=choose_separators)
     if mode == SCAN_MODE_COMBINED:
         expected_fingerprint = _fingerprint(source)
         expected_identity = _file_identity(source)
@@ -232,8 +248,11 @@ def scan_to_incoming(
     incoming_folder: str | Path,
     *,
     executable: str | Path | None = None,
+    profile=None,
     timestamp: str | None = None,
     mode: str = SCAN_MODE_COMBINED,
+    originals_folder: str | Path | None = None,
+    choose_separators=None,
 ) -> list[Path]:
     incoming = Path(incoming_folder)
     if not incoming.is_dir():
@@ -252,7 +271,7 @@ def scan_to_incoming(
         os.close(handle)
         temporary = Path(temporary_name)
         temporary.unlink()
-        command = build_scan_command(console, temporary)
+        command = build_scan_command(console, temporary, profile=profile)
         completed = subprocess.run(
             command,
             capture_output=True,
@@ -265,12 +284,26 @@ def scan_to_incoming(
             detail = (completed.stderr or completed.stdout or "Unknown scanner error").strip()
             raise ScannerError(f"Scanning failed: {detail}")
         _validate_scanned_pdf(temporary)
+        if mode == SCAN_MODE_BLANK_SEPARATORS:
+            originals = Path(originals_folder) if originals_folder else incoming / "Scan Originals"
+            originals.mkdir(parents=True, exist_ok=True)
+            if originals.resolve() == incoming.resolve():
+                raise ScannerError("Use a separate Scan Originals folder.")
+            name = timestamp or datetime.now().strftime("%Y%m%d_%H%M%S")
+            backup = _unique_destination(originals, f"Original_{name}")
+            with temporary.open("rb") as src, backup.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+                dst.flush()
+                os.fsync(dst.fileno())
+            if _fingerprint(backup) != _fingerprint(temporary):
+                raise ScannerError(f"Could not verify the original scan at {backup}.")
         outputs = _publish_scan_outputs(
             temporary,
             incoming,
             timestamp or datetime.now().strftime("%Y%m%d_%H%M%S"),
             mode,
             staging,
+            choose_separators=choose_separators,
         )
         if mode == SCAN_MODE_COMBINED:
             temporary = None

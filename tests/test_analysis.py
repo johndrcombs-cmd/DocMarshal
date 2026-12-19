@@ -14,8 +14,13 @@ from dotdocs.analysis import classify_document, extract_controlling_date
         ("STATE OF OKLAHOMA CERTIFICATE OF TITLE Title Date 4/15/2026", "TITLE"),
         ("MANUFACTURER'S CERTIFICATE OF ORIGIN Date Issued 4/16/2026", "CERTORIGIN"),
         ("OKLAHOMA APPORTIONED CAB CARD Registration Expires 6/30/2026", "CAB"),
-        ("Little B's Two, LLC Invoice Unit No 97 Balance Due", "RP"),
+        ("Example Workshop, LLC Invoice Unit No 97 Balance Due", "RP"),
         ("ISO 17025 CERTIFICATE OF CALIBRATION Serial No. SN-441 Due Date 9/30/2027", "CAL"),
+        (
+            "AUTRY TECHNOLOGY CENTER Class/Event Name Fall Protection Date/Time 8/31/2026 "
+            "Instructor Casey Sample Please Print training certifications",
+            "TRAINING",
+        ),
     ],
 )
 def test_classifies_supported_fleet_documents(text, expected):
@@ -53,8 +58,12 @@ def test_does_not_classify_a_generic_certificate_as_calibration():
     assert classify_document("Certificate of completion issued to employee") is None
 
 
+def test_does_not_classify_generic_training_words_without_a_class_record_structure():
+    assert classify_document("Employee training certifications are available online") is None
+
+
 def test_uses_first_header_date_for_invoice_when_ocr_separates_labels_and_values():
-    text = "Little B's Two, LLC Invoice Medford OK 7/16/2026 26146 Year Make Model Unit No 85 Parts"
+    text = "Example Workshop, LLC Invoice Sample City OK 7/16/2026 26146 Year Make Model Unit No 85 Parts"
     assert extract_controlling_date(text, "RP") == date(2026, 7, 16)
 
 

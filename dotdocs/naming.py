@@ -16,11 +16,18 @@ DESTINATION_SUBFOLDERS = {
     "RP": "004_Maintenance_Records",
     "MISC": "005_Misc",
     "CAL": "001_Calibration_Certifications",
+    "TRAINING": "",
 }
 
-DOCUMENT_TYPE_CHOICES = ("DOT", "RP", "REG", "TITLE", "CERTORIGIN", "CAB", "INS", "MISC", "CAL")
+DOCUMENT_TYPE_CHOICES = (
+    "DOT", "RP", "REG", "TITLE", "CERTORIGIN", "CAB", "INS", "MISC", "CAL", "TRAINING",
+)
 STANDARD_SUBFOLDERS = tuple(
-    dict.fromkeys(folder for document_type, folder in DESTINATION_SUBFOLDERS.items() if document_type != "CAL")
+    dict.fromkeys(
+        folder
+        for document_type, folder in DESTINATION_SUBFOLDERS.items()
+        if document_type not in {"CAL", "TRAINING"}
+    )
 )
 
 

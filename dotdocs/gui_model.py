@@ -1,5 +1,14 @@
 from __future__ import annotations
 
+from uuid import uuid4
+
+
+ARCHIVED = {"approved", "duplicate", "not_dot"}
+
+
+def record_key(item):
+    return item.get("review_id") or item.get("source_file", "")
+
 
 class ReviewModel:
     FILTER_STATUS = {
@@ -13,6 +22,11 @@ class ReviewModel:
 
     def __init__(self, results: list[dict] | None = None):
         self.results = list(results or [])
+        for item in self.results:
+            if item.get("document_type") == "TRAINING" and item.get("status") == "ready_for_review":
+                item.update(status="needs_review", reasons=["TRAINING_DETAILS_REQUIRED"],
+                            proposed_filename=None, proposed_destination=None, unit=None,
+                            subject_type="employees", subject_id=None, asset_owner=None)
 
     def counts(self) -> dict[str, int]:
         return {
@@ -38,9 +52,14 @@ class ReviewModel:
         return [item for item in self.results if item.get("status") == status]
 
     def replace(self, replacement: dict) -> None:
-        source_file = replacement.get("source_file")
         for index, result in enumerate(self.results):
-            if result.get("source_file") == source_file:
-                self.results[index] = replacement
-                return
+            if record_key(result) != record_key(replacement):
+                continue
+            if (result.get("status") in ARCHIVED and replacement.get("status") not in ARCHIVED
+                    and not replacement.get("restored_at_utc")):
+                # The scanner may reuse filenames. Keep the archived intake independently addressable.
+                result["review_id"] = uuid4().hex
+                continue
+            self.results[index] = replacement
+            return
         self.results.append(replacement)

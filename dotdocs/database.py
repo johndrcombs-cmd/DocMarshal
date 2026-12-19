@@ -76,6 +76,8 @@ def import_fleet_workbook(
     workbook_path = Path(workbook_path)
     database_path = Path(database_path)
     database_path.parent.mkdir(parents=True, exist_ok=True)
+    if database_path.exists():
+        raise FileExistsError("A database already exists. Use Database > Import to merge records safely.")
     temporary_file = tempfile.NamedTemporaryFile(
         dir=database_path.parent,
         prefix=database_path.name + ".",
@@ -162,7 +164,7 @@ def import_fleet_workbook(
                         (issue_type, identifier, ",".join(units)),
                     )
             connection.commit()
-        os.replace(temporary_database, database_path)
+        os.link(temporary_database, database_path)
     finally:
         workbook.close()
         temporary_database.unlink(missing_ok=True)
@@ -273,9 +275,12 @@ WORKBOOK_HEADERS = {
 
 
 def _management_connection(database_path: str | Path) -> sqlite3.Connection:
+    Path(database_path).parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(database_path, timeout=30)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
+    if not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='units'").fetchone():
+        connection.executescript(SCHEMA)
     connection.executescript(MANAGEMENT_SCHEMA)
     return connection
 
@@ -363,12 +368,21 @@ def get_unit_record(database_path: str | Path, unit_id: int) -> dict:
     return record
 
 
+def lookup_unit(database_path, identifier):
+    with closing(_management_connection(database_path)) as connection:
+        rows = connection.execute("SELECT * FROM units WHERE normalized_unit = ? LIMIT 2",
+                                  (normalize_unit(identifier),)).fetchall()
+    return dict(rows[0]) if len(rows) == 1 else None
+
+
 def list_unit_records(database_path: str | Path, search: object = "") -> list[dict]:
     query = str(search or "").strip().upper()
     with closing(_management_connection(database_path)) as connection:
-        rows = connection.execute("SELECT id FROM units").fetchall()
-        records = [_unit_record(connection, row["id"]) for row in rows]
-    visible = [record for record in records if record is not None]
+        records = {row["id"]: dict(row, custom_values={}) for row in connection.execute("SELECT * FROM units")}
+        for unit_id, field_id, value in connection.execute("SELECT unit_id, field_id, value FROM unit_custom_values"):
+            if unit_id in records:
+                records[unit_id]["custom_values"][field_id] = value
+    visible = list(records.values())
     if query:
         visible = [
             record
@@ -382,7 +396,7 @@ def list_unit_records(database_path: str | Path, search: object = "") -> list[di
 
 
 def _normalize_custom_value(value: object, field_type: str, field_name: str) -> str:
-    text = str(value or "").strip()
+    text = str(value if value is not None else "").strip()
     if not text:
         return ""
     if len(text) > 500:
@@ -419,8 +433,9 @@ def _validated_unit_values(
     cleaned["vin"] = normalize_vin(cleaned["vin"])
     if cleaned["year"] and not re.fullmatch(r"\d{4}", cleaned["year"]):
         raise ValueError("Year must contain four digits.")
-    if cleaned["asset_owner"] not in {"", "Little B's Asset", "Farm Asset"}:
-        raise ValueError("Asset owner must be Little B's Asset, Farm Asset, or blank.")
+    from .assets import VALID_OWNERS
+    if cleaned["asset_owner"] not in ("", *VALID_OWNERS):
+        raise ValueError("Asset owner must match a configured group or be blank.")
     checks = (
         ("normalized_unit", "unit number is already assigned"),
         ("plate", "plate/tag is already assigned"),
@@ -429,11 +444,11 @@ def _validated_unit_values(
     for field, message in checks:
         if cleaned[field] and cleaned[field] != str(current.get(field) or ""):
             conflict = connection.execute(
-                f"SELECT id FROM units WHERE {field} = ? AND id <> ? LIMIT 1",
+                f"SELECT id, display_unit FROM units WHERE {field} = ? AND id <> ? LIMIT 1",
                 (cleaned[field], unit_id),
             ).fetchone()
             if conflict:
-                raise ValueError(f"That {message} to another asset.")
+                raise ValueError(f"Unit {cleaned['display_unit']} conflicts with unit {conflict['display_unit']}. That {message} to another asset.")
     return cleaned
 
 
@@ -487,13 +502,17 @@ def update_unit_record(
     return updated
 
 
-def merge_fleet_workbook(workbook_path: str | Path, database_path: str | Path) -> dict[str, int]:
+def merge_fleet_workbook(workbook_path: str | Path, database_path: str | Path, *, profile=None) -> dict[str, int]:
     workbook = load_workbook(workbook_path, read_only=True, data_only=True)
     sheet = workbook[workbook.sheetnames[0]]
     headers = [_text(cell.value) for cell in sheet[1]]
     if "Unit #" not in headers:
         workbook.close()
         raise ValueError("The import workbook must contain a Unit # column.")
+    types = {}
+    if "Field Types" in workbook.sheetnames:
+        types = {str(name).casefold(): kind for name, kind in
+                 workbook["Field Types"].iter_rows(min_row=2, max_col=2, values_only=True) if name}
     parsed: list[tuple[int, dict, dict[str, object]]] = []
     seen_units: set[str] = set()
     try:
@@ -517,6 +536,9 @@ def merge_fleet_workbook(workbook_path: str | Path, database_path: str | Path) -
                 for header in headers
                 if header.startswith("Custom:") and header.removeprefix("Custom:").strip()
             }
+            if profile and builtins.get("asset_owner"):
+                from .preferences import owner_key
+                builtins["asset_owner"] = owner_key(profile, builtins["asset_owner"])
             parsed.append((source_row, builtins, custom))
     finally:
         workbook.close()
@@ -524,11 +546,12 @@ def merge_fleet_workbook(workbook_path: str | Path, database_path: str | Path) -
     inserted = updated = custom_fields_added = 0
     with closing(_management_connection(database_path)) as connection:
         connection.execute("BEGIN IMMEDIATE")
-        custom_definitions: dict[str, dict] = {}
+        custom_definitions = {row["name"].casefold(): dict(row) for row in
+                              connection.execute("SELECT * FROM custom_fields")}
         for _row, _builtins, custom in parsed:
             for name in custom:
                 if name.casefold() not in custom_definitions:
-                    definition, created = _add_custom_field(connection, name, "text")
+                    definition, created = _add_custom_field(connection, name, types.get(name.casefold(), "text"))
                     custom_definitions[name.casefold()] = definition
                     custom_fields_added += int(created)
         for source_row, builtins, custom in parsed:
@@ -552,9 +575,7 @@ def merge_fleet_workbook(workbook_path: str | Path, database_path: str | Path) -
                 )
                 updated += 1
             else:
-                values = {name: "" for name in EDITABLE_UNIT_FIELDS}
-                values.update(builtins)
-                values["normalized_unit"] = normalized
+                values = _validated_unit_values(connection, -1, {}, builtins)
                 cursor = connection.execute(
                     """INSERT INTO units (
                         source_row, display_unit, normalized_unit, unit_type, year, make,
@@ -582,14 +603,21 @@ def merge_fleet_workbook(workbook_path: str | Path, database_path: str | Path) -
     return summary
 
 
-def export_fleet_workbook(database_path: str | Path, workbook_path: str | Path) -> Path:
+def export_fleet_workbook(database_path: str | Path, workbook_path: str | Path, *, profile=None) -> Path:
     fields = list_custom_fields(database_path)
     records = list_unit_records(database_path)
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Fleet Assets"
+    metadata = workbook.create_sheet("Field Types")
+    metadata.append(["Field", "Type"])
+    for field in fields:
+        metadata.append([field["name"], field["field_type"]])
     sheet.append([*WORKBOOK_HEADERS.keys(), *(f"Custom: {field['name']}" for field in fields)])
     for record in records:
+        if profile and record.get("asset_owner"):
+            from .preferences import owner_label
+            record["asset_owner"] = owner_label(profile, record["asset_owner"])
         sheet.append([
             *(record.get(field, "") for field in WORKBOOK_HEADERS.values()),
             *(record["custom_values"].get(field["id"], "") for field in fields),

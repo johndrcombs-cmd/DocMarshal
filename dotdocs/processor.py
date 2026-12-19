@@ -9,7 +9,7 @@ import tempfile
 import fitz
 
 from .assets import asset_folder_root
-from .analysis import classify_document, extract_controlling_date
+from .analysis import classify_document, date_evidence, extract_controlling_date
 from .database import find_asset_owner
 from .intake_index import source_snapshot
 from .matching import match_units_in_text
@@ -18,13 +18,16 @@ from .normalization import normalize_unit
 from .tools_database import match_tool_in_text
 
 
+ANALYSIS_VERSION = 3
+
+
 class SourceChangedDuringAnalysisError(RuntimeError):
     pass
 
 
 def extract_pdf_text(pdf_path: str | Path) -> str:
     with fitz.open(pdf_path) as document:
-        return "\n".join(page.get_text("text") for page in document).strip()
+        return "\f".join(page.get_text("text") for page in document).strip(" \n\t\r")
 
 
 def source_fingerprint(pdf_path: str | Path) -> tuple[str, int]:
@@ -83,18 +86,31 @@ def _analyze_pdf_snapshot(
         "proposed_destination": None,
         "source_sha256": source_sha256,
         "source_size": source_size,
+        "analysis_version": ANALYSIS_VERSION,
         **source_state,
     }
-    if not text:
+    if not text.strip():
         result["reasons"].append("NO_SEARCHABLE_TEXT")
         return result
 
+    if any(not page.strip() for page in text.split("\f")):
+        result["reasons"].append("PDF_REQUIRES_OCR")
     document_type = classify_document(text)
     if document_type is None:
         result["reasons"].append("DOCUMENT_TYPE_UNKNOWN")
     else:
         result["document_type"] = document_type
 
+    result["date_evidence"] = date_evidence(text, document_type)
+    if document_type == "TRAINING":
+        result["subject_type"] = "employees"
+        result["controlling_date"] = (
+            extracted.isoformat()
+            if (extracted := extract_controlling_date(text, document_type)) is not None
+            else None
+        )
+        result["reasons"].append("TRAINING_DETAILS_REQUIRED")
+        return result
     if document_type == "CAL":
         result["subject_type"] = "tool"
         tool_match = match_tool_in_text(database_path, text)
@@ -102,8 +118,19 @@ def _analyze_pdf_snapshot(
             result["reasons"].append("TOOL_" + tool_match["status"].upper())
         else:
             result["subject_id"] = tool_match["tool"]["display_tool_id"]
+            result["tool_database_id"] = tool_match["tool"]["id"]
+            result["match_evidence"] = [tool_match["tool"]["description"]]
     else:
-        match = match_units_in_text(database_path, text)
+        matches = [match_units_in_text(database_path, page) for page in text.split("\f")]
+        units = sorted({unit for match in matches for unit in match["units"]})
+        match = {"units": units, "status": (
+            "ambiguous" if len(units) > 1 or any(m["status"] == "ambiguous" for m in matches)
+            else "unique" if units else "unmatched"
+        )}
+        result["match_evidence"] = [
+            f"Page {index} · Unit {unit} · {', '.join(evidence)}"
+            for index, m in enumerate(matches, 1) for unit, evidence in m["evidence"].items()
+        ]
         if match["status"] != "unique":
             result["reasons"].append("UNIT_" + match["status"].upper())
         else:
@@ -113,7 +140,9 @@ def _analyze_pdf_snapshot(
 
     controlling_date = extract_controlling_date(text, document_type) if document_type else None
     if controlling_date is None:
-        result["reasons"].append("CONTROLLING_DATE_UNKNOWN")
+        result["reasons"].append(
+            "CONTROLLING_DATE_AMBIGUOUS" if result["date_evidence"] else "CONTROLLING_DATE_UNKNOWN"
+        )
     else:
         result["controlling_date"] = controlling_date.isoformat()
 

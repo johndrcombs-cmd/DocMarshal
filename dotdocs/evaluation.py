@@ -16,7 +16,9 @@ REVIEW_FIELDS = ("document_type", "unit", "controlling_date")
 def _reviewed_pdf(result: dict) -> Path | None:
     status = result.get("status")
     candidates = []
-    if status == "duplicate":
+    if status == "approved":
+        candidates.extend([result.get("approved_archived_file"), result.get("proposed_destination")])
+    elif status == "duplicate":
         candidates.append(result.get("duplicate_archived_file"))
     elif status == "not_dot":
         candidates.append(result.get("not_dot_archived_file"))
@@ -71,6 +73,8 @@ def evaluate_review_results(
             "controlling_date": result.get("controlling_date"),
             "page_suffix": result.get("page_suffix"),
         }
+        if result.get("document_type") == "CAL":
+            label["subject_id"] = result.get("subject_id")
         if expected_hash:
             labels_by_sha256[expected_hash] = label
 
@@ -121,7 +125,7 @@ def evaluate_review_results(
                 "expected": row["label"].get(field),
                 "predicted": row["prediction"].get(field),
             }
-            for field in REVIEW_FIELDS
+            for field in (REVIEW_FIELDS + (("subject_id",) if "subject_id" in row["label"] else ()))
             if row["prediction"].get(field) != row["label"].get(field)
         }
         if changed:
@@ -133,11 +137,13 @@ def evaluate_review_results(
         "status_counts": status_counts,
         "eligible_documents": len(evaluated),
         "all_fields_correct": sum(
-            all(row["prediction"].get(field) == row["label"].get(field) for field in REVIEW_FIELDS)
+            row["source_sha256"] not in mismatch_by_sha256
             for row in evaluated
         ),
         "field_quality": {
-            field: _field_quality(evaluated, field) for field in REVIEW_FIELDS
+            **{field: _field_quality(evaluated, field) for field in REVIEW_FIELDS},
+            **({"subject_id": _field_quality([r for r in evaluated if "subject_id" in r["label"]], "subject_id")}
+               if any("subject_id" in r["label"] for r in evaluated) else {}),
         },
         "labels_by_sha256": labels_by_sha256,
         "mismatches_by_sha256": mismatch_by_sha256,
@@ -153,6 +159,7 @@ def evaluate_review_session(
     database_path: str | Path,
     unit_folders_root: str | Path,
     farm_asset_folders_root: str | Path | None = None,
+    tool_folders_root: str | Path | None = None,
 ) -> dict:
     results = json.loads(Path(session_path).read_text(encoding="utf-8"))
     if not isinstance(results, list) or not all(isinstance(result, dict) for result in results):
@@ -164,6 +171,7 @@ def evaluate_review_session(
             database_path,
             unit_folders_root,
             farm_asset_folders_root=farm_asset_folders_root,
+            tool_folders_root=tool_folders_root,
         )
 
     return evaluate_review_results(results, analyzer=analyzer)
@@ -185,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
         database_path=config["fleet_database"],
         unit_folders_root=config["unit_folders_root"],
         farm_asset_folders_root=config.get("farm_asset_folders_root"),
+        tool_folders_root=config.get("tool_folders_root"),
     )
     rendered = json.dumps(report, indent=2, sort_keys=True)
     if args.output:

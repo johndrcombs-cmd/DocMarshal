@@ -378,7 +378,7 @@ def _normalize_page_suffix(value: str | None) -> str | None:
     normalized = str(value or "").strip().upper()
     if not normalized:
         return None
-    match = re.fullmatch(r"PG([2-9]\d*)", normalized)
+    match = re.fullmatch(r"PG([2-9]|[1-9]\d+)", normalized)
     if match is None:
         raise ReviewValidationError("Enter an additional page as PG2, PG3, PG4, and so on.")
     return normalized
@@ -396,14 +396,19 @@ def apply_correction(
     tool_folders_root: str | Path | None = None,
     database_path: str | Path | None = None,
     audit_path: str | Path | None = None,
+    preview: bool = False,
 ) -> dict:
     normalized_type = document_type.strip().upper()
+    if result.get("status") in {"approved", "duplicate", "not_dot"}:
+        raise ReviewValidationError("Archived records cannot be edited. Restore the document first.")
+    if normalized_type == "TRAINING":
+        raise ReviewValidationError("Training records must use attendance approval.")
     if normalized_type not in ALLOWED_DOCUMENT_TYPES:
         raise ReviewValidationError(DOCUMENT_TYPE_ERROR)
 
     parsed_date = _parse_review_date(controlling_date)
     normalized_page_suffix = _normalize_page_suffix(page_suffix)
-    is_tool = normalized_type == "CAL" or result.get("subject_type") == "tool"
+    is_tool = normalized_type == "CAL"
     tool = None
     if is_tool:
         if normalized_type != "CAL" or database_path is None or tool_folders_root is None:
@@ -418,9 +423,10 @@ def apply_correction(
             raise ReviewValidationError(f"The configured Tool Binder root does not exist: {tool_root}")
         if tool_folder.parent.resolve() != tool_root.resolve():
             raise ReviewValidationError("The Tool Binder path is unsafe.")
-        tool_folder.mkdir(exist_ok=True)
-        for _label, section_folder in TOOL_BINDER_SECTIONS:
-            (tool_folder / section_folder).mkdir(exist_ok=True)
+        if not preview:
+            tool_folder.mkdir(exist_ok=True)
+            for _label, section_folder in TOOL_BINDER_SECTIONS:
+                (tool_folder / section_folder).mkdir(exist_ok=True)
         normalized_unit = ""
         trusted_owner = None
         filename = build_tool_filename(tool["display_tool_id"], parsed_date, suffix=normalized_page_suffix)
@@ -431,7 +437,7 @@ def apply_correction(
             raise ReviewValidationError("A unit number is required.")
         trusted_owner = find_asset_owner(database_path, normalized_unit) if database_path else result.get("asset_owner")
         try:
-            if database_path is not None and audit_path is not None:
+            if not preview and database_path is not None and audit_path is not None:
                 unit_folder, trusted_owner = ensure_standard_unit_folder(
                     database_path=database_path, audit_path=audit_path,
                     unit_folders_root=unit_folders_root,
@@ -442,13 +448,15 @@ def apply_correction(
                 unit_folder = find_unit_folder(selected_root, normalized_unit)
         except AssetValidationError as error:
             raise ReviewValidationError(str(error)) from error
+        if preview and unit_folder is None:
+            unit_folder = Path(selected_root) / f"Unit_{normalized_unit}"
         if unit_folder is None:
             raise ReviewValidationError(f"No production folder was found for unit {normalized_unit}.")
         filename = build_filename(normalized_unit, normalized_type, parsed_date, suffix=normalized_page_suffix)
         destination = unit_folder / destination_subfolder(normalized_type) / filename
-    if not destination.parent.is_dir():
+    if not preview and not destination.parent.is_dir():
         raise ReviewValidationError(f"The destination folder does not exist: {destination.parent}")
-    if destination.exists():
+    if not preview and destination.exists():
         raise ReviewValidationError(f"The destination file already exists: {destination}")
 
     review_fields_changed = any(
@@ -486,6 +494,7 @@ def _append_audit(audit_path: str | Path, entry: dict) -> None:
     audit_path.parent.mkdir(parents=True, exist_ok=True)
     record = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "user": os.environ.get("USERNAME") or os.environ.get("USER") or "Unknown",
         **entry,
     }
     with audit_path.open("a", encoding="utf-8") as audit_file:
@@ -497,16 +506,43 @@ def _append_audit(audit_path: str | Path, entry: dict) -> None:
 def save_review_session(path: str | Path, results: list[dict]) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = path.with_name(path.name + ".tmp")
-    temporary_path.write_text(json.dumps(results, indent=2), encoding="utf-8")
-    temporary_path.replace(path)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=".session-", suffix=".tmp", delete=False) as output:
+            temporary_path = Path(output.name)
+            json.dump(results, output, indent=2)
+            output.flush()
+            os.fsync(output.fileno())
+        temporary_path.replace(path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 def load_review_session(path: str | Path) -> list[dict]:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
         raise ReviewValidationError("The review session file is not a list of documents.")
+    for index, item in enumerate(data, start=1):
+        if (not isinstance(item.get("source_file"), str) or not item["source_file"].strip()
+                or item.get("status") not in ("ready_for_review", "needs_review", "failed", "approved", "duplicate", "not_dot")
+                or not isinstance(item.get("reasons", []), list)):
+            raise ReviewValidationError(f"Invalid document at review row {index}.")
     return data
+
+
+def record_training_approval(audit_path: str | Path, approved: dict):
+    _append_audit(audit_path, {
+        "event": "attendance_recorded",
+        "source_file": approved["source_file"],
+        "source_sha256": approved["source_sha256"],
+        "archive": approved["approved_archived_file"],
+        "course_ids": approved["training_course_ids"],
+        "employee_ids": approved["training_employee_ids"],
+        "completions_added": len(approved["training_course_ids"]) * len(approved["training_employee_ids"]),
+        "completed_date": approved["controlling_date"],
+    })
 
 
 def record_correction(audit_path: str | Path, before: dict, after: dict) -> bool:
@@ -560,6 +596,8 @@ def mark_not_dot_document(
     if classification_code not in NON_DOT_DOCUMENT_TYPES:
         raise ReviewValidationError("Choose a valid Not DOT document classification before archiving.")
     classification_label = NON_DOT_DOCUMENT_TYPES[classification_code]
+    if result.get("status") in {"approved", "duplicate", "not_dot"}:
+        raise ReviewValidationError("Restore an archived document before changing its disposition.")
     source = Path(result.get("source_file") or "")
     incoming_folder = Path(incoming_folder).resolve()
     if not source.is_file() or source.suffix.lower() != ".pdf":
@@ -669,6 +707,8 @@ def mark_duplicate_document(
     farm_asset_folders_root: str | Path | None = None,
     database_path: str | Path | None = None,
 ) -> dict:
+    if result.get("status") in {"approved", "duplicate", "not_dot"}:
+        raise ReviewValidationError("Restore an archived document before changing its disposition.")
     source = Path(result.get("source_file") or "")
     incoming_folder = Path(incoming_folder).resolve()
     if not source.is_file() or source.suffix.lower() != ".pdf":
@@ -914,6 +954,8 @@ def approve_document(
             message = f"{message} Failure logging also failed: {audit_error}"
         raise ApprovalError(message)
 
+    if result.get("document_type") == "TRAINING" or result.get("subject_type") == "employees":
+        fail("Training records must use attendance approval.")
     if result.get("status") != "ready_for_review":
         fail("The document is not ready for approval.")
     if not source.is_file():
@@ -1018,6 +1060,8 @@ def approve_document(
         destination_identity = _file_identity(destination)
         temporary_path.unlink()
     except FileExistsError:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
         fail(f"The destination file already exists: {destination}")
     except Exception as error:
         if temporary_path is not None:

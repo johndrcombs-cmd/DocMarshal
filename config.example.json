@@ -1,5 +1,5 @@
 {
-  "mode": "pilot",
+  "mode": "local",
   "scan_incoming": "C:\\DocMarshal\\Incoming",
   "scan_processed": "C:\\DocMarshal\\Processed",
   "scan_approved": "C:\\DocMarshal\\Approved",
@@ -9,5 +9,16 @@
   "fleet_database": "data\\fleet.db",
   "manual_assets_registry": "data\\manual_assets.json",
   "unit_folders_root": "C:\\DocMarshal\\Fleet Documents",
-  "farm_asset_folders_root": "C:\\DocMarshal\\Farm Assets"
+  "tool_folders_root": "C:\\DocMarshal\\Tools",
+  "farm_asset_folders_root": "C:\\DocMarshal\\Farm Assets",
+  "preferences": {
+    "organization": "",
+    "primary_label": "Company",
+    "secondary_label": "Other",
+    "training_location": "",
+    "scanner_device": "",
+    "scan_enabled": false,
+    "scanner_dpi": "300",
+    "automatic_backup": true
+  }
 }

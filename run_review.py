@@ -13,6 +13,7 @@ summary = process_inbox(
     config["fleet_database"],
     config["unit_folders_root"],
     farm_asset_folders_root=config["farm_asset_folders_root"],
+    tool_folders_root=config.get("tool_folders_root"),
     report_name=report_name,
 )
 print(json.dumps(summary, indent=2))

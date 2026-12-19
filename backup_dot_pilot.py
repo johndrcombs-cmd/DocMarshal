@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -108,8 +109,21 @@ def _remove_expired_snapshots(backup_root: Path, now: datetime, retention_days: 
             continue
         if now.tzinfo is not None:
             timestamp = timestamp.replace(tzinfo=now.tzinfo)
-        if timestamp < cutoff:
-            shutil.rmtree(path)
+        if timestamp >= cutoff or not re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{6}(?:_\d+)?", path.name):
+            continue
+        try:
+            if path.is_symlink() or path.resolve() != backup_root.resolve() / path.name:
+                continue
+            manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
+            if (manifest.get("application") != "DocMarshal" or manifest.get("status") != "complete"
+                    or not isinstance(manifest.get("files"), dict)
+                    or datetime.fromisoformat(manifest["created_at"]).strftime("%Y-%m-%d_%H%M%S") != path.name[:17]
+                    or {p.name for p in path.iterdir()} != set(manifest["files"]) | {"manifest.json"}
+                    or any(not p.is_file() or p.is_symlink() for p in path.iterdir())):
+                continue
+        except (ValueError, TypeError, KeyError, AttributeError, OSError):
+            continue
+        shutil.rmtree(path)
 
 
 def create_backup(
@@ -171,6 +185,7 @@ def create_backup(
             }
 
         manifest = {
+            "application": "DocMarshal",
             "schema_version": 1,
             "status": "complete",
             "created_at": now.isoformat(),
@@ -213,12 +228,14 @@ def main(argv: list[str] | None = None) -> int:
         review_folder = Path(config["scan_review"])
         snapshot = create_backup(
             backup_root=args.backup_root,
-            json_files={
-                "manual_assets.json": Path(config["manual_assets_registry"]),
-                "active_review.json": review_folder / "active_review.json",
-                "config.json": config_path,
-            },
-            jsonl_files={"audit.jsonl": review_folder / "audit.jsonl"},
+            json_files={"config.json": config_path, **{
+                name: path for name, path in (
+                    ("manual_assets.json", Path(config.get("manual_assets_registry") or Path(config["fleet_database"]).with_name("manual_assets.json"))),
+                    ("active_review.json", review_folder / "active_review.json"),
+                    ("docmarshal.local.json", project / "docmarshal.local.json"),
+                ) if path.exists()
+            }},
+            jsonl_files={name: review_folder / name for name in ("audit.jsonl", "activity.jsonl") if (review_folder / name).is_file()},
             sqlite_files={"fleet.db": Path(config["fleet_database"])},
             retention_days=args.retention_days,
         )

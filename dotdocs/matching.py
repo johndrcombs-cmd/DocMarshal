@@ -108,7 +108,10 @@ def match_units_in_text(database_path: str | Path, text: str) -> dict:
         r"\bUNIT\s*(?:NO\.?|NUMBER|#)?\s*[:#-]?\s*0*(\d{1,4})\b",
         r"\bFLEET\s+UNIT\s+(?:NO\.?|NUMBER|#)?\s*[:#-]?\s*0*(\d{1,4})\b",
     )
-    if invoice_header_unit is None:
+    direct = list(re.finditer(unit_patterns[0], raw_text, flags=re.IGNORECASE))
+    # A single OCR invoice column can put year/model before the true unit.
+    # Repeated explicit labels must never be masked by that heuristic.
+    if invoice_header_unit is None or len(direct) > 1:
         for pattern in unit_patterns:
             for match in re.finditer(pattern, raw_text, flags=re.IGNORECASE):
                 unit = normalize_unit(match.group(1))
@@ -161,7 +164,7 @@ def match_units_in_text(database_path: str | Path, text: str) -> dict:
     units = _sort_units(evidence)
     if not units:
         status = "unmatched"
-    elif len(units) == 1:
+    elif len(units) == 1 and unit_record_counts[units[0]] == 1:
         status = "unique"
     else:
         status = "ambiguous"

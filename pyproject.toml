@@ -1,6 +1,6 @@
 [project]
 name = "docmarshal"
-version = "1.0.0"
+dynamic = ["version"]
 description = "Safety-first desktop review and filing for fleet compliance documents"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -22,3 +22,6 @@ Issues = "https://github.com/johndrcombs-cmd/DocMarshal/issues"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.setuptools.dynamic]
+version = {file = "VERSION"}

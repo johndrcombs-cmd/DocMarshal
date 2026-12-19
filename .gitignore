@@ -28,3 +28,12 @@ docmarshal-ui.png
 .idea/
 .DS_Store
 Thumbs.db
+
+# Private preferences, reviews and local release builds
+docmarshal.local.json
+DocMarshal-Review.html
+.build/
+build/
+dist/
+*.spec
+.release-venv/

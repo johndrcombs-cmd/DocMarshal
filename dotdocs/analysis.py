@@ -27,7 +27,7 @@ TEXTUAL_DATE_VALUE = r"\d{1,2}-[A-Z]{3,9}-\d{4}"
 DATE_TOKEN = rf"({NUMERIC_DATE_VALUE})\b"
 DATE_VALUE_TOKEN = rf"({NUMERIC_DATE_VALUE}|{TEXTUAL_DATE_VALUE})\b"
 DATE_LABELS = {
-    "DOT": (r"\bDATE\b", r"INSPECTION\s+DATE"),
+    "DOT": (r"INSPECTION\s+DATE", r"\bDATE\b"),
     "RP": (r"INVOICE\s+DATE", r"SERVICE\s+DATE", r"\bDATE\b"),
     "REG": (r"REG(?:ISTRATION)?\s+EXPIRES", r"EXPIRATION\s+DATE"),
     "CAB": (r"REG(?:ISTRATION)?\s+EXPIRES", r"EXPIRATION\s+DATE", r"EXPIRES"),
@@ -35,6 +35,7 @@ DATE_LABELS = {
     "TITLE": (r"TITLE\s+DATE", r"ISSUE\s+DATE", r"DATE\s+ISSUED"),
     "CERTORIGIN": (r"DATE\s+ISSUED", r"ISSUE\s+DATE"),
     "CAL": (r"DUE\s+DATE", r"CALIBRATION\s+DUE", r"EXPIRATION\s+DATE", r"EXPIRES"),
+    "TRAINING": (r"DATE\s*/\s*TIME", r"CLASS\s+DATE", r"COMPLETED\s+DATE"),
 }
 
 
@@ -59,6 +60,13 @@ def classify_document(text: str) -> str | None:
         and "TOTAL DELIVERED PRICE" in normalized
     ):
         return "MISC"
+    if (
+        "CLASS/EVENT NAME" in normalized
+        and "DATE/TIME" in normalized
+        and "INSTRUCTOR" in normalized
+        and ("PLEASE PRINT" in normalized or "ATTENDEE" in normalized)
+    ):
+        return "TRAINING"
     if (
         "VEHICLE IDENTIFICATION" in normalized
         and re.search(r"\bTIT?LE\s*NO\b", normalized)
@@ -98,34 +106,44 @@ def _parse_date(value: str) -> date | None:
         return None
 
 
+def date_evidence(text: str, document_type: str) -> list[dict]:
+    """Prefer explicit field labels. Keep equally strong conflicts for human review."""
+    kind = str(document_type or "").upper()
+    choices = []
+
+    def add(value, label, priority, page):
+        parsed = _parse_date(value)
+        if parsed:
+            choices.append(dict(value=parsed.isoformat(), label=label.title(), page=page, priority=priority))
+
+    for page, raw in enumerate(text.split("\f"), 1):
+        line = _collapsed(raw)
+        if kind == "INS":
+            # Paired column headings precede both dates, sometimes after a policy number.
+            def table(match):
+                values = re.findall(DATE_TOKEN, match.group(1))
+                if len(values) >= 2:
+                    add(values[1], "Expiration Date", 0, page)
+                return " "
+            line = re.sub(r"EFFECTIVE\s+DATE\s+EXPIRATION\s+DATE((?:(?!EFFECTIVE DATE).){0,160})",
+                          table, line)
+        for label in DATE_LABELS.get(kind, ()):
+            generic = label == r"\bDATE\b"
+            for match in re.finditer("(" + label + r")\s*[:#.|-]?\s*" + DATE_VALUE_TOKEN, line):
+                if generic and re.search(r"\b(PRINT(?:ED)?|ISSUE|EXPIRATION|DUE|BIRTH|EFFECTIVE|SERVICE|INVOICE|INSPECTION)\s+$",
+                                         line[:match.start()]):
+                    continue
+                add(match.group(2), match.group(1), 1 if generic else 0, page)
+        if kind in {"REG", "CAB"}:
+            for match in re.finditer(DATE_TOKEN + r"\s+" + DATE_TOKEN, line):
+                add(match.group(2), "Vehicle row expiration", 2, page)
+        if kind in {"CERTORIGIN", "RP"}:
+            for value in re.findall(DATE_TOKEN, line[:250 if kind == "CERTORIGIN" else 500]):
+                add(value, "Header date", 2, page)
+    best = min((c["priority"] for c in choices), default=0)
+    return [c for c in choices if c["priority"] == best]
+
+
 def extract_controlling_date(text: str, document_type: str) -> date | None:
-    normalized_type = str(document_type or "").upper()
-    normalized_text = _collapsed(text)
-    for label in DATE_LABELS.get(normalized_type, ()):
-        match = re.search(label + r"[^0-9]{0,40}" + DATE_VALUE_TOKEN, normalized_text)
-        if match:
-            parsed = _parse_date(match.group(1))
-            if parsed:
-                return parsed
-    if normalized_type == "INS":
-        table = re.search(
-            r"EFFECTIVE\s+DATE\s+EXPIRATION\s+DATE(.{0,160})",
-            normalized_text,
-        )
-        if table:
-            values = re.findall(DATE_TOKEN, table.group(1))
-            if len(values) >= 2:
-                return _parse_date(values[1])
-    if normalized_type in {"REG", "CAB"}:
-        vehicle_row = re.search(DATE_TOKEN + r"\s+" + DATE_TOKEN, normalized_text)
-        if vehicle_row:
-            return _parse_date(vehicle_row.group(2))
-    if normalized_type == "CERTORIGIN":
-        header_match = re.search(DATE_TOKEN, normalized_text[:250])
-        if header_match:
-            return _parse_date(header_match.group(1))
-    if normalized_type == "RP":
-        header_match = re.search(DATE_TOKEN, normalized_text[:500])
-        if header_match:
-            return _parse_date(header_match.group(1))
-    return None
+    values = {item["value"] for item in date_evidence(text, document_type)}
+    return date.fromisoformat(values.pop()) if len(values) == 1 else None

@@ -53,3 +53,22 @@ def calibration_status(
         remaining = "today" if days == 0 else f"in {days} {'day' if days == 1 else 'days'}"
         return CalibrationStatus("due_soon", "Due Soon", days, f"Due Soon — expires {remaining}")
     return CalibrationStatus("current", "Current", days, f"Current — expires in {days} days")
+
+
+def history_status(history, *, required=True):
+    """Use performed order, with unresolved failures taking precedence over uncertain evidence."""
+    if not required:
+        return CalibrationStatus("exempt", "Exempt", None, "Calibration is not required")
+    if not history:
+        return calibration_status(None)
+    for row in history:
+        if row.get("result") == "fail":
+            return calibration_status(None, result="fail")
+        if row.get("result") == "pass" and row.get("performed_date"):
+            break
+    if any(row.get("result") == "fail" and not row.get("performed_date") for row in history):
+        return calibration_status(None, result="fail")
+    latest = history[0]
+    if latest.get("result") != "pass" or not latest.get("performed_date"):
+        return CalibrationStatus("review", "Review", None, "Verify the calibration date and result")
+    return calibration_status(latest.get("due_date"))

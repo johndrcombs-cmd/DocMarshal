@@ -1,4 +1,5 @@
 import json
+import os
 import hashlib
 from pathlib import Path
 
@@ -1148,6 +1149,7 @@ def test_record_asset_created_writes_owner_and_identifiers(tmp_path):
     assert entry == {
         "asset_owner": "Farm Asset",
         "event": "asset_created",
+        "user": os.environ.get("USERNAME") or os.environ.get("USER") or "Unknown",
         "plate": "FARM305",
         "timestamp_utc": entry["timestamp_utc"],
         "unit": "305",

@@ -11,6 +11,7 @@ CSV_FIELDS = (
     "status",
     "reasons",
     "unit",
+    "subject_id",
     "asset_owner",
     "document_type",
     "controlling_date",
@@ -26,21 +27,22 @@ def process_inbox(
     unit_folders_root: str | Path,
     *,
     farm_asset_folders_root: str | Path | None = None,
+    tool_folders_root: str | Path | None = None,
     report_name: str = "review_report",
 ) -> dict:
     incoming_folder = Path(incoming_folder)
     review_folder = Path(review_folder)
     review_folder.mkdir(parents=True, exist_ok=True)
 
-    results = [
-        analyze_pdf(
-            pdf_path,
-            database_path,
-            unit_folders_root,
-            farm_asset_folders_root=farm_asset_folders_root,
-        )
-        for pdf_path in sorted(incoming_folder.glob("*.pdf"), key=lambda path: path.name.lower())
-    ]
+    results = []
+    for pdf_path in sorted(incoming_folder.glob("*.pdf"), key=lambda path: path.name.lower()):
+        try:
+            result = analyze_pdf(pdf_path, database_path, unit_folders_root,
+                                 farm_asset_folders_root=farm_asset_folders_root,
+                                 tool_folders_root=tool_folders_root)
+        except Exception as error:
+            result = {"source_file": str(pdf_path), "status": "failed", "reasons": [str(error)]}
+        results.append(result)
 
     json_path = review_folder / f"{report_name}.json"
     csv_path = review_folder / f"{report_name}.csv"
@@ -55,6 +57,7 @@ def process_inbox(
             writer.writerow(row)
 
     return {
+        "failed": sum(item["status"] == "failed" for item in results),
         "files_scanned": len(results),
         "ready_for_review": sum(item["status"] == "ready_for_review" for item in results),
         "needs_review": sum(item["status"] == "needs_review" for item in results),

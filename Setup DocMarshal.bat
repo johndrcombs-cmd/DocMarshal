@@ -16,18 +16,10 @@ if errorlevel 1 goto :error
 
 if exist "%ProgramFiles%\Tesseract-OCR\tesseract.exe" goto :ocr_ready
 if exist "%LOCALAPPDATA%\Programs\Tesseract-OCR\tesseract.exe" goto :ocr_ready
-echo Installing the Tesseract OCR engine...
-where winget >nul 2>nul
-if errorlevel 1 (
-    echo Windows Package Manager is required to install Tesseract OCR.
-    goto :error
-)
-winget install --id UB-Mannheim.TesseractOCR --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-if errorlevel 1 goto :error
-if exist "%ProgramFiles%\Tesseract-OCR\tesseract.exe" goto :ocr_ready
-if exist "%LOCALAPPDATA%\Programs\Tesseract-OCR\tesseract.exe" goto :ocr_ready
-echo Tesseract OCR installation completed but tesseract.exe was not found.
-goto :error
+choice /C YN /N /M "Install optional Tesseract OCR with Windows Package Manager? [Y/N] "
+if errorlevel 2 goto :ocr_ready
+winget install --id UB-Mannheim.TesseractOCR --exact
+if errorlevel 1 echo OCR was skipped. Searchable PDFs remain available.
 
 :ocr_ready
 ".venv\Scripts\python.exe" install_desktop_shortcut.py

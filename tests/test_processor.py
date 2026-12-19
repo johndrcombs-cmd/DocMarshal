@@ -89,6 +89,31 @@ def _searchable_pdf(path, text):
     document.close()
 
 
+def test_analyzes_training_record_without_requiring_a_fleet_unit(tmp_path):
+    database = _database(tmp_path)
+    attachment = Path.home() / "AppData" / "Local" / "hermes" / "attachments" / "doc_20-07-20-00.pdf"
+    if attachment.is_file():
+        pdf = attachment
+    else:
+        pdf = tmp_path / "training.pdf"
+        _searchable_pdf(
+            pdf,
+            "AUTRY TECHNOLOGY CENTER Class/Event Name Fall Protection Date/Time 8/31/2026 "
+            "Instructor Casey Sample Please Print attendee names",
+        )
+
+    result = analyze_pdf(pdf, database, tmp_path / "unused-unit-root")
+
+    assert result["status"] == "needs_review"
+    assert result["document_type"] == "TRAINING"
+    assert result["subject_type"] == "employees"
+    assert result["unit"] is None
+    assert result["controlling_date"] == "2026-08-31"
+    assert result["reasons"] == ["TRAINING_DETAILS_REQUIRED"]
+    assert result["analysis_version"] == processor.ANALYSIS_VERSION
+    assert pdf.is_file()
+
+
 def test_analyzes_searchable_registration_without_moving_it(tmp_path):
     database = _database(tmp_path)
     unit_root = tmp_path / "In Use"

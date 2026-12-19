@@ -1,0 +1,36 @@
+name: Windows review build
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: "x64"
+          cache: pip
+      - name: Install build dependencies
+        run: python -m pip install -r requirements-build.txt
+      - run: python -m pip check
+      - run: python -m compileall -q dotdocs tests scripts launch_gui.pyw
+      - run: python -m pytest -q
+      - name: Package and verify the temporary demo
+        run: python scripts/build_release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DocMarshal-Windows-review
+          if-no-files-found: error
+          path: |
+            dist/DocMarshal-Setup.exe
+            dist/DocMarshal-Setup.sha256
+            CHANGELOG.md
+            LICENSE
+            examples/templates/*.xlsx

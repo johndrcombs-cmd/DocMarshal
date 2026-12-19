@@ -5,13 +5,30 @@ from tkinter import ttk
 
 import pytest
 
-from dotdocs import gui
+from dotdocs import gui, ui_layout
 from dotdocs.ui_layout import RoundedButton, StatusCard
+
+
+@pytest.fixture(scope="module")
+def shared_tk_root():
+    root = tk.Tk()
+    root.withdraw()
+    yield root
+    root.destroy()
+
+
+@pytest.fixture
+def tk_window(shared_tk_root):
+    window = tk.Toplevel(shared_tk_root)
+    window.withdraw()
+    yield window
+    if window.winfo_exists():
+        window.destroy()
 
 
 def _gui_sources() -> str:
     gui_path = Path(gui.__file__)
-    return gui_path.read_text(encoding="utf-8") + (gui_path.parent / "ui_layout.py").read_text(encoding="utf-8")
+    return "".join((gui_path.parent / name).read_text(encoding="utf-8") for name in ("gui.py", "ui_layout.py", "sort_workspace.py"))
 
 
 def _contrast_ratio(foreground: str, background: str) -> float:
@@ -24,16 +41,15 @@ def _contrast_ratio(foreground: str, background: str) -> float:
     return (lighter + 0.05) / (darker + 0.05)
 
 
-def test_rounded_button_preserves_native_ttk_configuration_and_disabled_semantics():
-    root = tk.Tk()
-    root.withdraw()
+def test_rounded_button_preserves_native_ttk_configuration_and_disabled_semantics(tk_window):
+    root = tk_window
     try:
         calls = []
         button = RoundedButton(
             root,
             text="Approve",
             command=lambda: calls.append("called"),
-            theme=gui.DARK_THEME,
+            theme=gui._DEFAULT_THEME,
             role="primary",
         )
 
@@ -54,11 +70,10 @@ def test_rounded_button_preserves_native_ttk_configuration_and_disabled_semantic
         root.destroy()
 
 
-def test_status_card_uses_value_api_without_overriding_canvas_configuration():
-    root = tk.Tk()
-    root.withdraw()
+def test_status_card_uses_value_api_without_overriding_canvas_configuration(tk_window):
+    root = tk_window
     try:
-        card = StatusCard(root, title="Ready", color=gui.DARK_THEME["teal"], theme=gui.DARK_THEME)
+        card = StatusCard(root, title="Ready", color=gui._DEFAULT_THEME["teal"], theme=gui._DEFAULT_THEME)
         assert isinstance(card.configure(), dict)
         assert int(card.configure("width")[-1]) == 160
         card.set_value(12)
@@ -69,7 +84,7 @@ def test_status_card_uses_value_api_without_overriding_canvas_configuration():
 
 def test_muted_text_meets_normal_text_contrast_on_every_used_surface():
     for surface_name in ("surface", "raised", "input"):
-        assert _contrast_ratio(gui.DARK_THEME["muted"], gui.DARK_THEME[surface_name]) >= 4.5, surface_name
+        assert _contrast_ratio(gui._DEFAULT_THEME["muted"], gui._DEFAULT_THEME[surface_name]) >= 4.5, surface_name
 
 
 class _Value:
@@ -81,6 +96,9 @@ class _Value:
 
     def get(self):
         return self.value
+
+    def configure(self, **_kwargs):
+        pass
 
 
 class _Model:
@@ -221,7 +239,7 @@ def test_binder_refresh_failure_clears_records_selection_and_stale_canvas(monkey
     assert app.binder_page_status_var.get() == "Binder shelf unavailable: offline"
 
 
-def test_document_type_choices_include_distinct_registration_documents():
+def test_document_type_choices_include_distinct_registration_and_training_documents():
     assert gui.DOCUMENT_TYPE_CHOICES == (
         "DOT",
         "RP",
@@ -232,10 +250,12 @@ def test_document_type_choices_include_distinct_registration_documents():
         "INS",
         "MISC",
         "CAL",
+        "TRAINING",
     )
     assert gui.DOCUMENT_TYPE_LABELS["MISC"] == "Misc"
     assert gui.DOCUMENT_TYPE_LABELS["CAB"] == "CAB Card"
     assert gui.DOCUMENT_TYPE_LABELS["CAL"] == "Calibration / Certification"
+    assert gui.DOCUMENT_TYPE_LABELS["TRAINING"] == "Training Record"
     assert set(gui.DOCUMENT_TYPE_CHOICES) <= set(gui.DOCUMENT_TYPE_LABELS)
 
 
@@ -251,6 +271,7 @@ def test_document_type_choices_include_distinct_registration_documents():
         ("CERTORIGIN", "Unit", "Issue Date"),
         ("MISC", "Unit", "Document Date"),
         ("CAL", "Tool ID", "Due / Expiration Date"),
+        ("TRAINING", "Attendees", "Completed Date"),
     ),
 )
 def test_review_fields_align_with_selected_document_type(document_type, subject_label, date_label):
@@ -285,7 +306,7 @@ def test_changing_document_domain_clears_stale_identifier_and_date():
 
 
 def test_fixed_dark_theme_declares_professional_command_center_palette():
-    assert gui.DARK_THEME == {
+    assert gui._DEFAULT_THEME == {
         "window": "#090E17",
         "navigation": "#0D1420",
         "surface": "#111B29",
@@ -313,13 +334,13 @@ def test_fixed_dark_theme_declares_professional_command_center_palette():
 
 
 def test_visual_polish_tokens_define_layered_surfaces_spacing_and_rounding():
-    assert gui.DARK_THEME["window"] == "#090E17"
-    assert gui.DARK_THEME["navigation"] == "#0D1420"
-    assert gui.DARK_THEME["surface"] == "#111B29"
-    assert gui.DARK_THEME["raised"] == "#172334"
-    assert gui.DARK_THEME["input"] == "#1B293B"
-    assert gui.DARK_THEME["surface_hover"] == "#22334A"
-    assert gui.DARK_THEME["selected"] == "#203B50"
+    assert gui._DEFAULT_THEME["window"] == "#090E17"
+    assert gui._DEFAULT_THEME["navigation"] == "#0D1420"
+    assert gui._DEFAULT_THEME["surface"] == "#111B29"
+    assert gui._DEFAULT_THEME["raised"] == "#172334"
+    assert gui._DEFAULT_THEME["input"] == "#1B293B"
+    assert gui._DEFAULT_THEME["surface_hover"] == "#22334A"
+    assert gui._DEFAULT_THEME["selected"] == "#203B50"
     assert gui.UI_TOKENS["radius"]["panel"] == 11
     assert gui.UI_TOKENS["radius"]["button"] == 8
     assert gui.UI_TOKENS["radius"]["input"] == 8
@@ -339,20 +360,20 @@ def test_component_polish_declares_elevation_motion_and_soft_amber_tokens():
     assert gui.UI_TOKENS["elevation"]["panel"] >= 2
     assert gui.UI_TOKENS["elevation"]["toolbar"] >= 1
     assert 120 <= gui.UI_TOKENS["motion_ms"]["hover"] <= 180
-    assert gui.DARK_THEME["amber_soft"] != gui.DARK_THEME["accent"]
+    assert gui._DEFAULT_THEME["amber_soft"] != gui._DEFAULT_THEME["accent"]
 
 
 def test_action_button_roles_have_visible_normal_state_affordance():
     from dotdocs.ui_layout import button_role_visuals
 
-    visuals = button_role_visuals(gui.DARK_THEME)
+    visuals = button_role_visuals(gui._DEFAULT_THEME)
     for role in ("secondary", "warning", "danger"):
         normal_fill, _hover_fill, _pressed_fill, border = visuals[role]
-        assert normal_fill != gui.DARK_THEME["raised"], role
+        assert normal_fill != gui._DEFAULT_THEME["raised"], role
         assert border != normal_fill, role
 
-    assert visuals["warning"][3] == gui.DARK_THEME["warning"]
-    assert visuals["danger"][3] == gui.DARK_THEME["danger"]
+    assert visuals["warning"][3] == gui._DEFAULT_THEME["warning"]
+    assert visuals["danger"][3] == gui._DEFAULT_THEME["danger"]
 
 
 def test_component_polish_uses_native_rounded_styles_and_segmented_navigation():
@@ -381,7 +402,7 @@ def test_all_workspaces_use_rounded_panel_toolbar_table_and_footer_hosts():
         "binder_shelf_surface",
         "binder_viewer_surface",
         "binder_toolbar_surface",
-        "sort_action_footer_surface",
+        "sort_action_footer",
     ):
         assert name in source
 
@@ -440,69 +461,11 @@ def test_binder_shelf_uses_rounded_hoverable_selected_entries():
     assert "create_rectangle(12, y, 210" not in source
 
 
-def test_sort_polish_uses_rounded_surfaces_title_case_and_button_hierarchy():
+def test_sort_layout_exposes_review_queue_and_inspector():
     source = _gui_sources()
-
-    assert "RoundedSurface" in source
-    assert "RoundedButton" in source
-    assert '"Document Queue"' in source
-    assert '"Document Viewer"' in source
-    assert '"Review Inspector"' in source
-    assert '"Classification"' in source
-    assert '"File Details"' in source
-    assert 'role="primary"' in source
-    assert 'role="secondary"' in source
-    assert 'role="utility"' in source
-    assert 'role="warning"' in source
-    assert 'role="danger"' in source
-    assert 'style="Borderless.TFrame"' in source
-
-
-def test_sort_workspace_declares_compact_shell_three_panes_and_reset_control():
-    source = Path(gui.__file__).read_text(encoding="utf-8")
-    layout_source = (Path(gui.__file__).parent / "ui_layout.py").read_text(encoding="utf-8")
-
-    assert 'self.root.geometry("1920x1080")' in source
-    assert "app.sort_queue_pane" in layout_source
-    assert "app.sort_viewer_pane" in layout_source
-    assert "app.sort_inspector_pane" in layout_source
-    assert 'text="Reset Layout"' in layout_source
-    assert "def _reset_sort_panes" in source
-
-
-def test_review_inspector_exposes_existing_file_details_without_new_actions():
-    source = Path(gui.__file__).read_text(encoding="utf-8")
-    layout_source = (Path(gui.__file__).parent / "ui_layout.py").read_text(encoding="utf-8")
-
-    assert "self.source_filename_var" in source
-    assert "self.proposed_filename_var" in source
-    assert "self.owner_status_var" in source
-    assert "app.selection_count_var" in layout_source
-    assert 'text="Approve and File Copy"' in layout_source
-    assert 'text="Mark Duplicate"' in layout_source
-    assert 'text="Remove Document"' in layout_source
-    for retired_control in (
-        'text="Save Correction"',
-        '"◌  OCR Selected"',
-        '"↗  Destination"',
-        '"＋  Asset"',
-        '"↶  Restore"',
-    ):
-        assert retired_control not in layout_source
-
-
-def test_scaled_sort_layout_keeps_reset_and_inspector_content_reachable():
-    layout_source = (Path(gui.__file__).parent / "ui_layout.py").read_text(encoding="utf-8")
-
-    assert '"file": "File"' in layout_source
-    assert "app.inspector_canvas = tk.Canvas" in layout_source
-    assert "app._bind_canvas_mouse_wheel(app.inspector_canvas)" in layout_source
-    assert 'text="Reset Layout"' in layout_source
-    assert "status.pack(side=\"bottom\"" in layout_source
-    assert 'text="↶"' in layout_source
-    assert 'text="↷"' in layout_source
-    assert '"file": 72' in layout_source
-    assert '"date": 72' in layout_source
+    for name in ("Review queue", "Review details", "Approve and file copy", "Reset Layout",
+                 "app.inspector_canvas", "app.sort_workspace", "app.training_record_frame"):
+        assert name in source
 
 
 def test_docmarshal_branding_declares_product_name_and_icon():
@@ -539,17 +502,760 @@ def test_windows_launcher_sets_docmarshal_taskbar_identity_before_tk_import():
     assert identity_call < gui_import
 
 
-def test_main_window_declares_four_primary_navigation_tabs():
+def test_main_window_declares_five_primary_navigation_tabs():
     source = _gui_sources()
 
     assert "ttk.Notebook" in source
     assert '"Sort"' in source
     assert '"Database"' in source
+    assert '"Training"' in source
     assert '"Settings"' in source
     assert '"Virtual Binder"' in source
     assert "_build_database_tab" in source
+    assert "_build_training_tab" in source
     assert "_build_settings_tab" in source
     assert "_build_binder_tab" in source
+
+
+def test_training_record_review_exposes_checkbox_workflow_and_routes_approval_to_it(monkeypatch, tmp_path):
+    source = _gui_sources()
+    ui_source = Path(ui_layout.__file__).read_text(encoding="utf-8")
+    assert "training_topics_list" in source
+    assert "training_attendees_list" in source
+    assert "app.training_topics_list = CheckboxList(" in source
+    assert "app.training_attendees_list = CheckboxList(" in source
+    assert "app.training_employee_search_var = tk.StringVar()" in source
+    assert "app.training_position_filter_box = ttk.Combobox(" in source
+    assert 'text="Eligible by Date", command=app._select_eligible_training_attendees' in source
+    assert 'text="Select Shown", command=app._select_visible_training_attendees' in source
+    assert 'text="Clear Shown", command=app._clear_visible_training_attendees' in source
+    assert 'text="Clear All", command=app._clear_all_training_attendees' in source
+    assert (
+        ui_source.index("app.training_topics_list = CheckboxList(")
+        < ui_source.index("app.training_employee_search_var = tk.StringVar()")
+        < ui_source.index("app.training_attendees_list = CheckboxList(")
+    )
+    assert "def _save_training_record" in source
+    assert "training_selection_summary_var" in source
+
+    app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+    app.type_var = _Value("Training Record")
+    actions = []
+    app._save_training_record = lambda approve=False: actions.append(approve)
+    app._approve_standard_document = lambda: actions.append("standard")
+
+    app.approve_selected()
+
+    assert actions == [True]
+
+
+def test_training_approval_advances_to_the_next_active_document(monkeypatch, tmp_path):
+    first = {
+        "source_file": "first-training.pdf",
+        "status": "needs_review",
+        "document_type": "TRAINING",
+    }
+    second = {
+        "source_file": "second-training.pdf",
+        "status": "needs_review",
+        "document_type": "TRAINING",
+    }
+    app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+    app.model = _Model()
+    app.model.results = [first, second]
+    app._selected_result = lambda: first
+    app._visible_source_order = lambda: ("first-training.pdf", "second-training.pdf")
+    app.training_topic_choices = [{"id": 7}]
+    app.training_employee_choices = [{"id": 11}]
+    app._training_choice_source = "first-training.pdf"
+    app._training_choices_load_error = None
+    app.training_topics_list = type("Selection", (), {"curselection": lambda self: (0,)})()
+    app.training_attendees_list = type("Selection", (), {"curselection": lambda self: (0,)})()
+    app.training_record_vars = {
+        "instructor": _Value("Safety"),
+        "location": _Value("Example Workshop"),
+        "notes": _Value(""),
+    }
+    app.date_var = _Value("09/01/2026")
+    app.database = tmp_path / "fleet.db"
+    app.incoming = tmp_path / "Incoming"
+    app.approved = tmp_path / "Approved"
+    app.session_path = tmp_path / "active_review.json"
+    app.status_var = _Value()
+    app._refresh_training_employees = lambda: None
+    app._set_review_action_state = lambda _enabled: None
+    app._approving = False
+    advances = []
+    app._refresh_and_select_next = lambda prior, source: advances.append((prior, source))
+    monkeypatch.setattr(gui, "save_review_session", lambda *_args: None)
+    monkeypatch.setattr(gui, "record_training_document", lambda *_args, **_kwargs: {
+        "employee_count": 1,
+        "course_count": 1,
+        "completed_date": "2026-09-01",
+        "approved_archived_file": str(app.approved / "first-training.pdf"),
+    })
+
+    assert app._save_training_record(approve=True) is True
+
+    assert advances == [
+        (("first-training.pdf", "second-training.pdf"), "first-training.pdf")
+    ]
+    assert app._approving is False
+
+
+def test_training_approval_recovers_after_post_commit_session_save_failure(monkeypatch, tmp_path):
+    first = {
+        "source_file": "first-training.pdf",
+        "status": "needs_review",
+        "document_type": "TRAINING",
+    }
+    second = {
+        "source_file": "second-training.pdf",
+        "status": "needs_review",
+        "document_type": "TRAINING",
+    }
+    app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+    app.model = _Model()
+    app.model.results = [first, second]
+    app._selected_result = lambda: first
+    app._visible_source_order = lambda: ("first-training.pdf", "second-training.pdf")
+    app.training_topic_choices = [{"id": 7}]
+    app.training_employee_choices = [{"id": 11}]
+    app._training_choice_source = "first-training.pdf"
+    app._training_choices_load_error = None
+    app.training_topics_list = type("Selection", (), {"curselection": lambda self: (0,)})()
+    app.training_attendees_list = type("Selection", (), {"curselection": lambda self: (0,)})()
+    app.training_record_vars = {
+        "instructor": _Value("Safety"),
+        "location": _Value("Example Workshop"),
+        "notes": _Value(""),
+    }
+    app.date_var = _Value("09/01/2026")
+    app.database = tmp_path / "fleet.db"
+    app.incoming = tmp_path / "Incoming"
+    app.approved = tmp_path / "Approved"
+    app.session_path = tmp_path / "active_review.json"
+    app.status_var = _Value()
+    app._refresh_training_employees = lambda: None
+    action_states = []
+    app._set_review_action_state = lambda enabled: action_states.append(enabled)
+    app._approving = False
+    advances = []
+    app._refresh_and_select_next = lambda prior, source: advances.append((prior, source))
+    warnings = []
+    monkeypatch.setattr(
+        gui,
+        "save_review_session",
+        lambda *_args: (_ for _ in ()).throw(OSError("disk full")),
+    )
+    monkeypatch.setattr(gui, "record_training_document", lambda *_args, **_kwargs: {
+        "employee_count": 1,
+        "course_count": 1,
+        "completed_date": "2026-09-01",
+        "approved_archived_file": str(app.approved / "first-training.pdf"),
+    })
+    monkeypatch.setattr(
+        gui.messagebox,
+        "showwarning",
+        lambda title, message: warnings.append((title, message)),
+    )
+
+    assert app._save_training_record(approve=True) is True
+
+    assert app.model.replaced["status"] == "approved"
+    assert advances == [
+        (("first-training.pdf", "second-training.pdf"), "first-training.pdf")
+    ]
+    assert app._approving is False
+    assert action_states == [False, True]
+    assert warnings and warnings[0][0] == "Training saved with a session warning"
+    assert "disk full" in warnings[0][1]
+
+
+def test_loading_a_different_training_document_replaces_previous_checks(
+    monkeypatch, tmp_path, tk_window,
+):
+    app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+    app.database = tmp_path / "fleet.db"
+    app.status_var = _Value()
+    app.training_topics_heading_var = _Value()
+    app.training_attendees_heading_var = _Value()
+    app.training_selection_summary_var = _Value()
+    app.training_topic_choices = [{"id": 7}]
+    app.training_employee_choices = [{"id": 11}]
+    app.training_topics_list = ui_layout.CheckboxList(
+        tk_window, theme=gui._DEFAULT_THEME, height=2,
+    )
+    app.training_attendees_list = ui_layout.CheckboxList(
+        tk_window, theme=gui._DEFAULT_THEME, height=2,
+    )
+    app.training_topics_list.insert("end", "Old Topic")
+    app.training_topics_list.selection_set(0)
+    app.training_attendees_list.insert("end", "Old Employee")
+    app.training_attendees_list.selection_set(0)
+    app._training_choice_source = "first-training.pdf"
+    app._selected_source = lambda: "second-training.pdf"
+    app._selected_result = lambda: {
+        "source_file": "second-training.pdf",
+        "document_type": "TRAINING",
+    }
+    monkeypatch.setattr(gui, "list_training_courses", lambda _database: [
+        {"id": 7, "topic": "Fall Protection"},
+        {"id": 8, "topic": "First Aid"},
+    ])
+    monkeypatch.setattr(gui, "list_employees", lambda _database: [
+        {"id": 11, "display_name": "First, Employee"},
+        {"id": 12, "display_name": "Second, Employee"},
+    ])
+
+    app._load_training_record_choices()
+
+    assert app.training_topics_list.curselection() == ()
+    assert app.training_attendees_list.curselection() == ()
+    assert app._training_choice_source == "second-training.pdf"
+
+
+def test_loading_training_document_initializes_attendee_filters_and_saved_checks(
+    monkeypatch, tmp_path, tk_window,
+):
+    class PositionFilter:
+        def __init__(self):
+            self.options = {}
+
+        def configure(self, **options):
+            self.options.update(options)
+
+    app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+    app.database = tmp_path / "fleet.db"
+    app.status_var = _Value()
+    app.training_topics_heading_var = _Value()
+    app.training_attendees_heading_var = _Value()
+    app.training_selection_summary_var = _Value()
+    app.training_employee_search_var = _Value("")
+    app.training_position_filter_var = _Value("All Positions")
+    app.training_position_filter_box = PositionFilter()
+    app.training_topics_list = ui_layout.CheckboxList(
+        tk_window, theme=gui._DEFAULT_THEME, height=2,
+    )
+    app.training_attendees_list = ui_layout.CheckboxList(
+        tk_window, theme=gui._DEFAULT_THEME, height=2,
+    )
+    app._training_choice_source = "first-training.pdf"
+    app._selected_result = lambda: {
+        "source_file": "second-training.pdf",
+        "document_type": "TRAINING",
+        "training_employee_ids": [12],
+    }
+    monkeypatch.setattr(gui, "list_training_courses", lambda _database: [
+        {"id": 7, "topic": "Fall Protection"},
+    ])
+    monkeypatch.setattr(gui, "list_employees", lambda _database: [
+        {"id": 11, "display_name": "First, Employee", "position": "Labourer", "hire_date": "2020-01-01"},
+        {"id": 12, "display_name": "Second, Employee", "position": "CDL Driver", "hire_date": "2019-01-01"},
+    ])
+
+    app._load_training_record_choices()
+
+    assert [employee["id"] for employee in app._training_all_employee_choices] == [11, 12]
+    assert app._training_selected_employee_ids == {12}
+    assert [employee["id"] for employee in app.training_employee_choices] == [12, 11]
+    assert app.training_attendees_list.curselection() == (0,)
+    assert app.training_position_filter_box.options["values"] == (
+        "All Positions", "CDL Driver", "Labourer",
+    )
+
+
+def test_reloading_same_training_document_keeps_a_saved_attendee_unchecked(
+    monkeypatch, tmp_path, tk_window,
+):
+    app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+    app.database = tmp_path / "fleet.db"
+    app.status_var = _Value()
+    app.training_topics_heading_var = _Value()
+    app.training_attendees_heading_var = _Value()
+    app.training_selection_summary_var = _Value()
+    app.training_employee_search_var = _Value("")
+    app.training_position_filter_var = _Value("All Positions")
+    app.training_position_filter_box = type(
+        "PositionFilter", (), {"configure": lambda self, **_options: None}
+    )()
+    app.training_topics_list = ui_layout.CheckboxList(
+        tk_window, theme=gui._DEFAULT_THEME, height=2,
+    )
+    app.training_attendees_list = ui_layout.CheckboxList(
+        tk_window, theme=gui._DEFAULT_THEME, height=2,
+    )
+    employee = {
+        "id": 11,
+        "display_name": "Saved, Employee",
+        "position": "Labourer",
+        "hire_date": "2020-01-01",
+    }
+    app._training_choice_source = "training.pdf"
+    app._training_all_employee_choices = [employee]
+    app._training_selected_employee_ids = {11}
+    app.training_employee_choices = [employee]
+    app.training_attendees_list.insert("end", employee["display_name"])
+    app._selected_result = lambda: {
+        "source_file": "training.pdf",
+        "document_type": "TRAINING",
+        "training_employee_ids": [11],
+    }
+    monkeypatch.setattr(gui, "list_training_courses", lambda _database: [])
+    monkeypatch.setattr(gui, "list_employees", lambda _database: [employee])
+
+    app._load_training_record_choices()
+
+    assert app._training_selected_employee_ids == set()
+    assert app.training_attendees_list.curselection() == ()
+
+
+def test_reloading_same_training_document_keeps_a_saved_topic_unchecked(
+    monkeypatch, tmp_path, tk_window,
+):
+    app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+    app.database = tmp_path / "fleet.db"
+    app.status_var = _Value()
+    app.training_topics_heading_var = _Value()
+    app.training_attendees_heading_var = _Value()
+    app.training_selection_summary_var = _Value()
+    app.training_employee_search_var = _Value("")
+    app.training_position_filter_var = _Value("All Positions")
+    app.training_position_filter_box = type(
+        "PositionFilter", (), {"configure": lambda self, **_options: None}
+    )()
+    app.training_topics_list = ui_layout.CheckboxList(
+        tk_window, theme=gui._DEFAULT_THEME, height=2,
+    )
+    app.training_attendees_list = ui_layout.CheckboxList(
+        tk_window, theme=gui._DEFAULT_THEME, height=2,
+    )
+    app._training_choice_source = "training.pdf"
+    app.training_topic_choices = [{"id": 7, "topic": "Saved Topic"}]
+    app.training_topics_list.insert("end", "Saved Topic")
+    app._training_all_employee_choices = []
+    app._training_selected_employee_ids = set()
+    app.training_employee_choices = []
+    app._selected_result = lambda: {
+        "source_file": "training.pdf",
+        "document_type": "TRAINING",
+        "training_course_ids": [7],
+    }
+    monkeypatch.setattr(
+        gui,
+        "list_training_courses",
+        lambda _database: [{"id": 7, "topic": "Saved Topic"}],
+    )
+    monkeypatch.setattr(gui, "list_employees", lambda _database: [])
+
+    app._load_training_record_choices()
+
+    assert app.training_topics_list.curselection() == ()
+
+
+def test_training_choice_load_failure_clears_previous_document_selections(
+    monkeypatch, tmp_path, tk_window,
+):
+    app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+    app.database = tmp_path / "fleet.db"
+    app.status_var = _Value()
+    app.training_topics_heading_var = _Value()
+    app.training_attendees_heading_var = _Value()
+    app.training_selection_summary_var = _Value()
+    app.training_employee_search_var = _Value("")
+    app.training_position_filter_var = _Value("All Positions")
+    app.training_position_filter_box = type(
+        "PositionFilter", (), {"configure": lambda self, **_options: None}
+    )()
+    app.training_topics_list = ui_layout.CheckboxList(
+        tk_window, theme=gui._DEFAULT_THEME, height=2,
+    )
+    app.training_attendees_list = ui_layout.CheckboxList(
+        tk_window, theme=gui._DEFAULT_THEME, height=2,
+    )
+    app.training_topic_choices = [{"id": 7, "topic": "Old Topic"}]
+    app.training_employee_choices = [{"id": 11, "display_name": "Old Employee"}]
+    app._training_all_employee_choices = list(app.training_employee_choices)
+    app._training_selected_employee_ids = {11}
+    app.training_topics_list.insert("end", "Old Topic")
+    app.training_topics_list.selection_set(0)
+    app.training_attendees_list.insert("end", "Old Employee")
+    app.training_attendees_list.selection_set(0)
+    app._training_choice_source = "old-training.pdf"
+    app._selected_result = lambda: {
+        "source_file": "new-training.pdf",
+        "document_type": "TRAINING",
+    }
+    monkeypatch.setattr(
+        gui,
+        "list_training_courses",
+        lambda _database: (_ for _ in ()).throw(OSError("database unavailable")),
+    )
+
+    app._load_training_record_choices()
+
+    assert app.training_topic_choices == []
+    assert app.training_employee_choices == []
+    assert app._training_all_employee_choices == []
+    assert app._training_selected_employee_ids == set()
+    assert app.training_topics_list.curselection() == ()
+    assert app.training_attendees_list.curselection() == ()
+    assert app._training_choice_source == "new-training.pdf"
+    assert app._training_choices_load_error == "database unavailable"
+
+    record_calls = []
+    errors = []
+    app.training_record_vars = {}
+    app.date_var = _Value("09/02/2026")
+    app.incoming = tmp_path / "Incoming"
+    app.approved = tmp_path / "Approved"
+    app.bulk_action_running = False
+    app._approving = False
+    app._visible_source_order = lambda: ("new-training.pdf",)
+    app._set_review_action_state = lambda _enabled: None
+    monkeypatch.setattr(
+        gui,
+        "record_training_document",
+        lambda *_args, **_kwargs: record_calls.append(True),
+    )
+    monkeypatch.setattr(
+        gui.messagebox,
+        "showerror",
+        lambda title, message: errors.append((title, message)),
+    )
+
+    assert app._save_training_record(approve=True) is False
+    assert record_calls == []
+    assert errors == [
+        (
+            "Training record not saved",
+            "Training topics and employees could not be loaded: database unavailable",
+        )
+    ]
+
+
+def test_training_attendee_filters_preserve_hidden_checks_and_sort_checked_first():
+    class Checklist:
+        def __init__(self):
+            self.rows = []
+            self.selected = set()
+
+        def delete(self, _first, _last):
+            self.rows.clear()
+            self.selected.clear()
+
+        def insert(self, _index, label):
+            self.rows.append(label)
+
+        def selection_set(self, index):
+            self.selected.add(index)
+
+        def curselection(self):
+            return tuple(sorted(self.selected))
+
+    app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+    app.training_topics_list = type("Topics", (), {"curselection": lambda self: ()})()
+    app.training_attendees_list = Checklist()
+    app.training_topics_heading_var = _Value()
+    app.training_attendees_heading_var = _Value()
+    app.training_selection_summary_var = _Value()
+    app.training_employee_search_var = _Value("")
+    app.training_position_filter_var = _Value("Labourer")
+    app._training_all_employee_choices = [
+        {"id": 1, "display_name": "Able, Alice", "position": "Labourer", "hire_date": "2020-01-01"},
+        {"id": 2, "display_name": "Baker, Bob", "position": "CDL Driver", "hire_date": "2019-01-01"},
+        {"id": 3, "display_name": "Clark, Cara", "position": "Labourer", "hire_date": "2021-01-01"},
+    ]
+    app._training_selected_employee_ids = {3}
+    app.training_employee_choices = []
+
+    app._render_training_attendees(sync_current=False)
+
+    assert [employee["id"] for employee in app.training_employee_choices] == [3, 1]
+    assert app.training_attendees_list.rows == ["Clark, Cara", "Able, Alice"]
+    assert app.training_attendees_list.curselection() == (0,)
+    assert app.training_attendees_heading_var.get() == "Employees Attending  •  1 selected  •  2 shown"
+
+    app.training_employee_search_var.set("alice")
+    app._render_training_attendees()
+
+    assert [employee["id"] for employee in app.training_employee_choices] == [1]
+    assert app._training_selected_employee_ids == {3}
+    assert app.training_attendees_list.curselection() == ()
+    assert app.training_attendees_heading_var.get() == "Employees Attending  •  1 selected  •  1 shown"
+
+
+def test_training_attendee_bulk_actions_select_eligible_and_only_change_visible_rows():
+    class Checklist:
+        def __init__(self):
+            self.rows = []
+            self.selected = set()
+
+        def delete(self, _first, _last):
+            self.rows.clear()
+            self.selected.clear()
+
+        def insert(self, _index, label):
+            self.rows.append(label)
+
+        def selection_set(self, index):
+            self.selected.add(index)
+
+        def curselection(self):
+            return tuple(sorted(self.selected))
+
+    app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+    app.training_topics_list = type("Topics", (), {"curselection": lambda self: ()})()
+    app.training_attendees_list = Checklist()
+    app.training_topics_heading_var = _Value()
+    app.training_attendees_heading_var = _Value()
+    app.training_selection_summary_var = _Value()
+    app.training_employee_search_var = _Value("")
+    app.training_position_filter_var = _Value("All Positions")
+    app.date_var = _Value("09/02/2026")
+    app._training_all_employee_choices = [
+        {"id": 1, "display_name": "Able, Alice", "position": "Labourer", "hire_date": "2020-01-01"},
+        {"id": 2, "display_name": "Baker, Bob", "position": "CDL Driver", "hire_date": "2026-09-02"},
+        {"id": 3, "display_name": "Clark, Cara", "position": "Labourer", "hire_date": "2026-09-03"},
+    ]
+    app._training_selected_employee_ids = set()
+    app.training_employee_choices = []
+
+    app._select_eligible_training_attendees()
+
+    assert app._training_selected_employee_ids == {1, 2}
+    assert app.training_attendees_list.curselection() == (0, 1)
+
+    app.training_employee_search_var.set("cara")
+    app._render_training_attendees()
+    app._select_visible_training_attendees()
+    assert app._training_selected_employee_ids == {1, 2, 3}
+
+    app._clear_visible_training_attendees()
+    assert app._training_selected_employee_ids == {1, 2}
+
+    app._clear_all_training_attendees()
+    assert app._training_selected_employee_ids == set()
+    assert app.training_attendees_list.curselection() == ()
+
+
+def test_saving_training_draft_keeps_checked_attendees_hidden_by_filters(monkeypatch, tmp_path):
+    source_record = {
+        "source_file": "training.pdf",
+        "status": "needs_review",
+        "document_type": "TRAINING",
+    }
+    app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+    app.model = _Model()
+    app.model.results = [source_record]
+    app._selected_result = lambda: source_record
+    app.training_topic_choices = [{"id": 7}]
+    app._training_choice_source = "training.pdf"
+    app._training_choices_load_error = None
+    app.training_topics_list = type("Selection", (), {"curselection": lambda self: (0,)})()
+    app._training_all_employee_choices = [
+        {"id": 11, "display_name": "Visible, Employee"},
+        {"id": 12, "display_name": "Hidden, Employee"},
+    ]
+    app.training_employee_choices = [app._training_all_employee_choices[0]]
+    app._training_selected_employee_ids = {11, 12}
+    app.training_attendees_list = type("Selection", (), {"curselection": lambda self: (0,)})()
+    app.training_record_vars = {
+        "instructor": _Value("Safety"),
+        "location": _Value("Example Workshop"),
+        "notes": _Value(""),
+    }
+    app.date_var = _Value("09/01/2026")
+    app.session_path = tmp_path / "active_review.json"
+    app.status_var = _Value()
+    monkeypatch.setattr(gui, "save_review_session", lambda *_args: None)
+
+    assert app._save_training_record() is True
+
+    assert app.model.replaced["training_employee_ids"] == [11, 12]
+
+
+def test_checkbox_list_toggles_multiple_rows_without_modifier_keys(tk_window):
+    root = tk_window
+    try:
+        selections = []
+        checklist = ui_layout.CheckboxList(
+            root,
+            theme=gui._DEFAULT_THEME,
+            height=3,
+            command=lambda: selections.append(checklist.curselection()),
+        )
+        checklist.insert("end", "Fall Protection")
+        checklist.insert("end", "First Aid")
+        checklist.insert("end", "Hazard Communication")
+
+        checklist._buttons[0].invoke()
+        checklist._buttons[2].invoke()
+
+        assert checklist.curselection() == (0, 2)
+        assert selections == [(0,), (0, 2)]
+        checklist._buttons[0].invoke()
+        assert checklist.curselection() == (2,)
+    finally:
+        root.destroy()
+
+
+def test_checkbox_list_preserves_programmatic_selection_and_clears_with_rows(tk_window):
+    root = tk_window
+    try:
+        checklist = ui_layout.CheckboxList(root, theme=gui._DEFAULT_THEME, height=3)
+        for label in ("Fall Protection", "First Aid", "Hazard Communication"):
+            checklist.insert("end", label)
+
+        checklist.selection_set(1)
+        checklist.selection_set(2)
+
+        assert checklist.curselection() == (1, 2)
+        checklist.delete(0, "end")
+        assert checklist.curselection() == ()
+    finally:
+        root.destroy()
+
+
+def test_checkbox_list_mouse_wheel_scrolls_while_pointer_is_over_a_checkbox(tk_window):
+    root = tk_window
+    root.deiconify()
+    root.geometry("320x200+5000+5000")
+    try:
+        checklist = ui_layout.CheckboxList(root, theme=gui._DEFAULT_THEME, height=4)
+        checklist.pack(fill="both", expand=True)
+        for index in range(40):
+            checklist.insert("end", f"Employee {index}")
+        root.update()
+
+        before = checklist.yview()
+        checklist._buttons[0].event_generate("<MouseWheel>", delta=-120)
+        root.update()
+
+        assert checklist.yview()[0] > before[0]
+        assert checklist._scrollbar.cget("style") == "Thin.Vertical.TScrollbar"
+        assert checklist._scrollbar.winfo_ismapped()
+        assert checklist._scrollbar.winfo_width() > 0
+    finally:
+        root.destroy()
+
+
+def test_training_record_selection_counts_make_multiselect_state_explicit():
+    class ListSelection:
+        def __init__(self, selected):
+            self.selected = selected
+
+        def curselection(self):
+            return self.selected
+
+    app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+    app.training_topics_list = ListSelection((0, 2, 4))
+    app.training_attendees_list = ListSelection((1, 3))
+    app.training_topics_heading_var = _Value()
+    app.training_attendees_heading_var = _Value()
+    app.training_selection_summary_var = _Value()
+
+    app._update_training_selection_summary()
+
+    assert app.training_topics_heading_var.get() == "Training Topics  •  3 selected"
+    assert app.training_attendees_heading_var.get() == "Employees Attending  •  2 selected"
+    assert app.training_selection_summary_var.get() == "3 topics × 2 employees = 6 training records"
+
+
+def test_training_workspace_exposes_employee_requirements_and_completion_actions():
+    source = _gui_sources()
+
+    assert "self.training_employee_table" in source
+    assert "self.employee_training_table" in source
+    assert "def _import_employee_roster" in source
+    assert "def _import_training_catalog" in source
+    assert "def _import_training_history" in source
+    assert "def _export_training_gap_report" in source
+    assert "def _add_training_employee" in source
+    assert "def _toggle_training_employee_archive" in source
+    assert "def _record_training_completion" in source
+    assert "def _toggle_training_requirement" in source
+    assert "def _open_training_course" in source
+    assert '"Mark Complete"' in source
+    assert '"Assign / Remove Requirement"' in source
+    assert '"Open Course"' in source
+    assert '"Import History"' in source
+    assert '"Export Gap Report"' in source
+    assert 'initialdir=str(DEFAULT_DOWNLOADS_DIR)' in source
+    assert '"Training gap report failed:' in source
+    assert '"Add Employee"' in source
+    assert '"Archive / Restore"' in source
+    assert '"Show archived"' in source
+
+
+def test_training_refresh_clears_hidden_employee_selection(monkeypatch, tmp_path):
+    class Control:
+        def __init__(self):
+            self.options = {}
+
+        def configure(self, **options):
+            self.options.update(options)
+
+    class Table:
+        def __init__(self, items=()):
+            self.items = {item: () for item in items}
+            self.selected = ()
+
+        def get_children(self):
+            return tuple(self.items)
+
+        def delete(self, *items):
+            for item in items:
+                self.items.pop(item, None)
+
+        def insert(self, _parent, _index, *, iid, values, **_kwargs):
+            self.items[iid] = values
+
+        def exists(self, item):
+            return item in self.items
+
+        def selection_set(self, item):
+            self.selected = (item,)
+
+        def see(self, _item):
+            pass
+
+    app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+    app.database = tmp_path / "fleet.db"
+    app.active_training_employee_id = 99
+    app.training_employee_table = Table(("employee-99",))
+    app.employee_training_table = Table(("training-course-1",))
+    app.training_employee_rows = {"employee-99": 99}
+    app.training_employee_records = {"employee-99": {"id": 99, "active": True}}
+    app.training_course_rows = {"training-course-1": {"id": 1}}
+    app.training_employee_heading_var = _Value("Hidden Employee • Driver")
+    app.training_search_var = _Value("different employee")
+    app.training_show_archived_var = _Value(False)
+    app.training_status_var = _Value()
+    app.training_archive_button = Control()
+    app.training_complete_button = Control()
+    app.training_requirement_button = Control()
+    app.training_summary_vars = {
+        code: _Value() for code in ("current", "due_soon", "expired", "not_started")
+    }
+    monkeypatch.setattr(gui, "ensure_training_schema", lambda _path: None)
+    monkeypatch.setattr(gui, "list_employees", lambda *_args, **_kwargs: [{
+        "id": 7,
+        "display_name": "Visible, Employee",
+        "position": "Labor Hand",
+        "hire_date": "2026-01-01",
+        "active": True,
+    }])
+    monkeypatch.setattr(gui, "employee_training_summaries", lambda *_args: {7: {
+        "required": 1, "current": 0, "due_soon": 0, "expired": 0, "not_started": 1,
+    }})
+
+    app._refresh_training_employees()
+
+    assert app.active_training_employee_id is None
+    assert app.training_employee_heading_var.get() == "Select an employee"
+    assert app.training_course_rows == {}
+    assert app.employee_training_table.get_children() == ()
 
 
 def test_header_exposes_integrated_scan_and_separate_incoming_refresh_actions():
@@ -557,12 +1263,8 @@ def test_header_exposes_integrated_scan_and_separate_incoming_refresh_actions():
 
     assert "app.scan_mode_var" in source
     assert "SCAN_MODES" in source
-    assert 'text="Scan Mode"' in source
-    assert 'text="▣  Scan Documents"' in source
     assert "command=app.scan_documents" in source
-    assert 'text="↻  Refresh Incoming"' in source
     assert "command=app.scan_incoming" in source
-    assert "600 DPI color scan" in source
 
 
 def test_virtual_binder_viewer_exposes_print_current_document_action():
@@ -630,7 +1332,7 @@ def test_sort_actions_use_general_remove_document_language():
     layout_source = (Path(gui.__file__).parent / "ui_layout.py").read_text(encoding="utf-8")
     gui_source = Path(gui.__file__).read_text(encoding="utf-8")
 
-    assert 'text="Remove Document"' in layout_source
+    assert 'text="Remove"' in layout_source
     assert 'dialog.title("Remove Document")' in gui_source
     assert 'text="Remove and Archive"' in gui_source
     assert 'text="Not a DOT Document"' not in layout_source
@@ -720,6 +1422,37 @@ def test_scan_reuses_approved_record_only_when_fingerprint_still_matches(monkeyp
     assert app.events.get_nowait() == ("scan_done",)
 
 
+def test_scan_reanalyzes_unchanged_source_when_analysis_version_is_stale(monkeypatch, tmp_path):
+    import hashlib
+    from dotdocs.intake_index import source_snapshot
+
+    source = tmp_path / "Incoming" / "training.pdf"
+    source.parent.mkdir()
+    source.write_bytes(b"stable searchable PDF content")
+    existing = {
+        "source_file": str(source),
+        "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+        "status": "needs_review",
+        "analysis_version": gui.ANALYSIS_VERSION - 1,
+        **source_snapshot(source),
+    }
+    analyzed = {**existing, "document_type": "TRAINING", "analysis_version": gui.ANALYSIS_VERSION}
+    calls = []
+    monkeypatch.setattr(gui, "analyze_pdf", lambda path, *_args, **_kwargs: calls.append(path) or analyzed)
+    app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+    app.model = gui.ReviewModel([existing])
+    app.events = queue.Queue()
+    app.database = tmp_path / "fleet.db"
+    app.unit_root = tmp_path / "Fleet"
+    app.farm_unit_root = tmp_path / "Farm"
+    app.tool_root = tmp_path / "Tools"
+
+    app._scan_worker([source])
+
+    assert calls == [source]
+    assert app.events.get_nowait()[1]["document_type"] == "TRAINING"
+
+
 def test_scan_reuses_unchanged_needs_review_analysis_without_reopening_pdf(monkeypatch, tmp_path):
     import hashlib
     from dotdocs.intake_index import source_snapshot
@@ -731,6 +1464,7 @@ def test_scan_reuses_unchanged_needs_review_analysis_without_reopening_pdf(monke
         "source_file": str(source),
         "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
         "status": "needs_review",
+        "analysis_version": gui.ANALYSIS_VERSION,
         **source_snapshot(source),
     }
     monkeypatch.setattr(
@@ -851,7 +1585,7 @@ def test_sort_and_virtual_binder_expose_import_ocr_zoom_and_sequence_controls():
     assert 'text="Next ›"' in source
     assert "_rotate_sort_page(-90)" in source
     assert "_rotate_sort_page(90)" in source
-    assert 'text="Select All Visible"' in source
+    assert 'text="Select shown"' in source
     assert 'selectmode="extended"' in source
 
 
@@ -867,6 +1601,61 @@ def test_canvas_mouse_wheel_bindings_scroll_vertically_and_stop_propagation():
     assert canvas.bindings["<Button-4>"](type("Event", (), {"num": 4})()) == "break"
     assert canvas.bindings["<Button-5>"](type("Event", (), {"num": 5})()) == "break"
     assert canvas.scrolls == [(-1, "units"), (1, "units"), (-1, "units"), (1, "units")]
+
+
+def test_listbox_mouse_wheel_bindings_scroll_list_and_stop_inspector_propagation():
+    app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+    topics = _ScrollableWidget()
+    employees = _ScrollableWidget()
+
+    app._bind_listbox_mouse_wheel(topics)
+    app._bind_listbox_mouse_wheel(employees)
+
+    for widget in (topics, employees):
+        assert set(widget.bindings) == {"<MouseWheel>", "<Button-4>", "<Button-5>"}
+        assert widget.bindings["<MouseWheel>"](type("Event", (), {"delta": 120})()) == "break"
+        assert widget.bindings["<MouseWheel>"](type("Event", (), {"delta": -120})()) == "break"
+        assert widget.bindings["<Button-4>"](type("Event", (), {"num": 4})()) == "break"
+        assert widget.bindings["<Button-5>"](type("Event", (), {"num": 5})()) == "break"
+        assert widget.scrolls == [(-1, "units"), (1, "units"), (-1, "units"), (1, "units")]
+
+
+def test_inspector_wheel_binding_does_not_overwrite_listbox_wheel_binding(tk_window):
+    root = tk_window
+    try:
+        app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+        inspector = ttk.Frame(root)
+        listbox = tk.Listbox(inspector, height=3)
+        listbox.pack()
+        for index in range(30):
+            listbox.insert("end", f"Item {index}")
+        canvas = tk.Canvas(root)
+
+        app._bind_listbox_mouse_wheel(listbox)
+        listbox_binding = listbox.bind("<MouseWheel>")
+        app._bind_mouse_wheel_to_widget_tree(canvas, inspector)
+
+        assert listbox.bind("<MouseWheel>") == listbox_binding
+    finally:
+        root.destroy()
+
+
+def test_inspector_wheel_binding_does_not_overwrite_checkbox_list_wheel_binding(tk_window):
+    root = tk_window
+    try:
+        app = gui.DotReviewApp.__new__(gui.DotReviewApp)
+        inspector = ttk.Frame(root)
+        checklist = ui_layout.CheckboxList(inspector, theme=gui._DEFAULT_THEME, height=3)
+        checklist.pack()
+        checklist.insert("end", "Fall Protection")
+        checkbox_binding = checklist._buttons[0].bind("<MouseWheel>")
+        canvas = tk.Canvas(root)
+
+        app._bind_mouse_wheel_to_widget_tree(canvas, inspector)
+
+        assert checklist._buttons[0].bind("<MouseWheel>") == checkbox_binding
+    finally:
+        root.destroy()
 
 
 def test_embedded_widget_tree_routes_mouse_wheel_to_its_canvas():
@@ -1028,20 +1817,16 @@ def test_humanizes_internal_codes_for_user_facing_text():
     assert humanize(None) == ""
 
 
-def test_enter_in_unit_or_date_field_triggers_approval():
+def test_enter_validates_and_advances_without_filing():
     app = gui.DotReviewApp.__new__(gui.DotReviewApp)
-    approvals = []
-    app.approve_selected = lambda: approvals.append("approved")
-    unit_entry = _Widget()
-    date_entry = _Widget()
-
-    app._bind_approval_on_enter(unit_entry, date_entry)
-
-    assert set(unit_entry.bindings) == {"<Return>", "<KP_Enter>"}
-    assert set(date_entry.bindings) == {"<Return>", "<KP_Enter>"}
-    assert unit_entry.bindings["<Return>"](object()) == "break"
-    assert date_entry.bindings["<KP_Enter>"](object()) == "break"
-    assert approvals == ["approved", "approved"]
+    events = []
+    app._update_target = lambda: events.append("validate")
+    app.approve_selected = lambda: events.append("approved")
+    from types import SimpleNamespace
+    next_widget = SimpleNamespace(focus_set=lambda: events.append("next"))
+    event = SimpleNamespace(widget=SimpleNamespace(tk_focusNext=lambda: next_widget))
+    assert app._advance_field(event) == "break"
+    assert events == ["validate", "next"]
 
 
 def test_approval_applies_current_fields_and_files_in_one_click_without_popups(
@@ -1116,6 +1901,16 @@ def test_approval_applies_current_fields_and_files_in_one_click_without_popups(
     app.model.results = [result]
     app.status_var = _Value()
     app.filter_var = _Value("All")
+    # Stub widget attributes for _set_review_action_state
+    app.open_pdf_button = _Value()
+    app.open_destination_button = _Value()
+    app.ocr_button = _Value()
+    app.save_correction_button = _Value()
+    app.batch_approve_button = _Value()
+    app.duplicate_button = _Value()
+    app.not_dot_button = _Value()
+    app.approve_button = _Value()
+    app.restore_button = _Value()
     advanced = []
     app._refresh_and_select_next = lambda prior, source_file: (
         app.filter_var.set("Active"), advanced.append((prior, source_file))

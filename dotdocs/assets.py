@@ -14,7 +14,9 @@ from pathlib import Path
 from .naming import STANDARD_SUBFOLDERS
 from .normalization import normalize_plate, normalize_unit, normalize_vin
 
-ASSET_OWNERS = ("Little B's Asset", "Farm Asset")
+LEGACY_OWNERS = ("Little B's Asset", "Farm Asset")
+ASSET_OWNERS = ("Primary", "Secondary")
+VALID_OWNERS = ASSET_OWNERS + LEGACY_OWNERS
 
 
 class AssetValidationError(ValueError):
@@ -26,9 +28,9 @@ def asset_folder_root(
     unit_folders_root: str | Path,
     farm_asset_folders_root: str | Path | None = None,
 ) -> Path:
-    if asset_owner == "Farm Asset":
+    if asset_owner in ("Secondary", LEGACY_OWNERS[1]):
         if farm_asset_folders_root is None:
-            raise AssetValidationError("The Farm Asset binder root is not configured.")
+            raise AssetValidationError("The secondary binder root is not configured.")
         return Path(farm_asset_folders_root)
     return Path(unit_folders_root)
 
@@ -136,8 +138,8 @@ def _validate_asset(
         raise AssetValidationError("Enter a unit number using digits only.")
     normalized_unit = normalize_unit(unit_text)
     owner = _field(asset_owner, "Asset owner", maximum=40)
-    if owner not in ASSET_OWNERS:
-        raise AssetValidationError("Choose Little B's Asset or Farm Asset.")
+    if owner not in VALID_OWNERS:
+        raise AssetValidationError("Choose an ownership group.")
     normalized_plate = normalize_plate(plate)
     normalized_vin = normalize_vin(vin)
     if not normalized_plate and not normalized_vin:
@@ -352,7 +354,7 @@ def ensure_standard_unit_folder(
                     f"Unit {normalized_unit} has duplicate fleet records; no folders were created."
                 )
             asset_owner = rows[0][0] or None
-            if asset_owner is not None and asset_owner not in ASSET_OWNERS:
+            if asset_owner is not None and asset_owner not in VALID_OWNERS:
                 raise AssetValidationError(
                     f"Unit {normalized_unit} has an invalid asset ownership value; no folders were created."
                 )

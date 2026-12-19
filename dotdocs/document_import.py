@@ -74,18 +74,24 @@ def import_pdf_documents(sources: Iterable[str | Path], incoming_root: str | Pat
             else:
                 results.append({**item, "destination": str(destination), "status": "destination_conflict", "sha256": source_hash})
             continue
+        staged = None
         try:
-            with source.open("rb") as incoming_handle, destination.open("xb") as outgoing_handle:
+            with source.open("rb") as incoming_handle, tempfile.NamedTemporaryFile(
+                dir=incoming, prefix=".import-", suffix=".tmp", delete=False
+            ) as outgoing_handle:
+                staged = Path(outgoing_handle.name)
                 shutil.copyfileobj(incoming_handle, outgoing_handle, length=1024 * 1024)
                 outgoing_handle.flush()
                 os.fsync(outgoing_handle.fileno())
-            shutil.copystat(source, destination)
-            if destination.stat().st_size != source_size or _sha256(destination) != source_hash:
-                destination.unlink(missing_ok=True)
+            if staged.stat().st_size != source_size or _sha256(staged) != source_hash:
                 raise DocumentImportError(f"Imported PDF verification failed: {source.name}")
+            os.link(staged, destination)
         except FileExistsError:
             results.append({**item, "destination": str(destination), "status": "destination_conflict", "sha256": source_hash})
             continue
+        finally:
+            if staged:
+                staged.unlink(missing_ok=True)
         results.append({**item, "destination": str(destination), "status": "copied_verified", "sha256": source_hash})
     return results
 
@@ -95,7 +101,7 @@ def pdf_has_searchable_text(pdf_path: str | Path) -> bool:
     if path.suffix.lower() != ".pdf" or not path.is_file():
         raise DocumentImportError(f"The selected PDF is unavailable: {path}")
     with fitz.open(path) as document:
-        return any(page.get_text("text").strip() for page in document)
+        return bool(document.page_count) and all(page.get_text("text").strip() for page in document)
 
 
 def find_tesseract(executable: str | Path | None = None) -> Path:
@@ -180,6 +186,9 @@ def run_pdf_ocr(
             page_pdfs = []
             for page_index in range(original_pages):
                 page = original_document.load_page(page_index)
+                if page.get_text("text").strip():
+                    page_pdfs.append(None)
+                    continue
                 pixmap = page.get_pixmap(matrix=fitz.Matrix(300 / 72, 300 / 72), alpha=False)
                 image_path = temporary / f"page-{page_index + 1:04d}.png"
                 output_pdf = temporary / f"page-{page_index + 1:04d}.pdf"
@@ -192,16 +201,20 @@ def run_pdf_ocr(
         combined_path = temporary / "combined.pdf"
         combined = fitz.open()
         try:
-            for page_pdf in page_pdfs:
-                with fitz.open(page_pdf) as page_document:
-                    combined.insert_pdf(page_document)
+            with fitz.open(source) as original:
+                for index, page_pdf in enumerate(page_pdfs):
+                    if page_pdf is None:
+                        combined.insert_pdf(original, from_page=index, to_page=index)
+                    else:
+                        with fitz.open(page_pdf) as page_document:
+                            combined.insert_pdf(page_document)
             combined.save(combined_path, garbage=4, deflate=True)
         finally:
             combined.close()
         with fitz.open(combined_path) as verified:
             if verified.page_count != original_pages:
                 raise DocumentImportError("OCR output page count does not match the source PDF.")
-            if not any(page.get_text("text").strip() for page in verified):
+            if not any(page.get_text("text").strip() for i, page in enumerate(verified) if page_pdfs[i]):
                 raise DocumentImportError("OCR completed without producing searchable text.")
 
         if source.stat().st_size != original_size or _sha256(source) != original_hash:

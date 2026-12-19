@@ -7,8 +7,8 @@ import sqlite3
 
 import fitz
 
-from .tool_calibration import calibration_status
-from .tools_database import list_tool_certifications, list_tools
+from .tool_calibration import history_status
+from .tools_database import certification_histories, list_tools
 
 
 BINDER_SECTIONS = (
@@ -81,7 +81,7 @@ def list_binders(
     for unit, owner in rows:
         if counts[unit] != 1:
             continue
-        root = farm_root if owner == "Farm Asset" else company_root
+        root = farm_root if owner in ("Farm Asset", "Secondary") else company_root
         folder = root / f"Unit_{unit}"
         binders.append(
             {
@@ -97,11 +97,12 @@ def list_binders(
 def list_tool_binders(database_path: str | Path, tool_folders_root: str | Path) -> list[dict]:
     root = Path(tool_folders_root)
     binders = []
+    histories = certification_histories(database_path)
     for tool in list_tools(database_path, include_inactive=False):
         folder = root / f"Tool_{tool['display_tool_id']}"
-        history = list_tool_certifications(database_path, tool["id"])
+        history = histories.get(tool["id"], [])
         latest = history[0] if history else {}
-        status = calibration_status(latest.get("due_date"), result=latest.get("result"))
+        status = history_status(history, required=tool["calibration_required"])
         binders.append({
             "database_id": tool["id"],
             "tool_id": tool["display_tool_id"],

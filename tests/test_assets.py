@@ -183,6 +183,7 @@ def test_database_rebuild_restores_manual_assets_and_ownership(tmp_path):
         plate="FARM305",
     )
 
+    database_path = tmp_path / "rebuilt.db"
     import_fleet_workbook(workbook_path, database_path, manual_assets_path=registry_path)
 
     with sqlite3.connect(database_path) as connection:

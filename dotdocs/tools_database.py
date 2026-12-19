@@ -339,10 +339,23 @@ def remove_tool_certification(database_path: str | Path, certification_id: int) 
         connection.commit()
 
 
+def certification_histories(database_path):
+    histories = {}
+    with closing(_connection(database_path)) as connection:
+        rows = connection.execute(
+            "SELECT * FROM tool_certifications ORDER BY tool_id, performed_date DESC, "
+            "(result='fail') DESC, (result!='pass') DESC, id DESC"
+        )
+        for row in rows:
+            histories.setdefault(row["tool_id"], []).append(dict(row))
+    return histories
+
+
 def list_tool_certifications(database_path: str | Path, tool_id: int) -> list[dict]:
     with closing(_connection(database_path)) as connection:
         rows = connection.execute(
-            "SELECT * FROM tool_certifications WHERE tool_id = ? ORDER BY id DESC",
+            "SELECT * FROM tool_certifications WHERE tool_id = ? "
+            "ORDER BY performed_date DESC, (result='fail') DESC, (result!='pass') DESC, id DESC",
             (tool_id,),
         ).fetchall()
     return [dict(row) for row in rows]
@@ -374,7 +387,7 @@ def _workbook_boolean(value: object, label: str, *, default: bool) -> bool:
     return choices[text]
 
 
-def import_tools_workbook(workbook_path: str | Path, database_path: str | Path) -> dict[str, int]:
+def import_tools_workbook(workbook_path: str | Path, database_path: str | Path, *, confirm=None) -> dict[str, int] | None:
     """Atomically insert or update tools from a dedicated Tools worksheet."""
     workbook = load_workbook(workbook_path, read_only=True, data_only=True)
     inserted = 0
@@ -391,11 +404,13 @@ def import_tools_workbook(workbook_path: str | Path, database_path: str | Path) 
             source = dict(zip(headers, values))
             if not any(value not in (None, "") for value in values):
                 continue
-            mapped = {field: source.get(header) for header, field in TOOL_WORKBOOK_HEADERS.items()}
-            mapped["calibration_required"] = _workbook_boolean(
-                mapped["calibration_required"], f"Calibration Required on row {row_number}", default=True,
-            )
-            mapped["active"] = _workbook_boolean(mapped["active"], f"Active on row {row_number}", default=True)
+            mapped = {field: source[header] for header, field in TOOL_WORKBOOK_HEADERS.items()
+                      if header in source}
+            for field in ("calibration_required", "active"):
+                if mapped.get(field) in (None, ""):
+                    mapped.pop(field, None)
+                else:
+                    mapped[field] = _workbook_boolean(mapped[field], f"{field} on row {row_number}", default=True)
             cleaned = _validated_tool(mapped)
             if cleaned["normalized_tool_id"] in seen_ids:
                 raise ValueError(f"Duplicate Tool ID in workbook row {row_number}.")
@@ -405,16 +420,17 @@ def import_tools_workbook(workbook_path: str | Path, database_path: str | Path) 
             seen_ids.add(cleaned["normalized_tool_id"])
             if serial:
                 seen_serials.add(serial)
-            rows.append(cleaned)
+            rows.append((cleaned["normalized_tool_id"], mapped))
 
         with closing(_connection(database_path)) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                for cleaned in rows:
+                changes = []
+                for identifier, mapped in rows:
                     existing = connection.execute(
-                        "SELECT id FROM tools WHERE normalized_tool_id = ?",
-                        (cleaned["normalized_tool_id"],),
+                        "SELECT * FROM tools WHERE normalized_tool_id = ?", (identifier,)
                     ).fetchone()
+                    cleaned = _validated_tool(mapped, dict(existing) if existing else None)
                     columns = tuple(cleaned)
                     if existing is None:
                         timestamp = _now()
@@ -427,6 +443,17 @@ def import_tools_workbook(workbook_path: str | Path, database_path: str | Path) 
                         event = "tool_imported"
                     else:
                         tool_id = existing["id"]
+                        changed = []
+                        for field, value in cleaned.items():
+                            if existing[field] == value or field.startswith("normalized"):
+                                continue
+                            if field in ("active", "calibration_required"):
+                                label = ("Reactivate" if value else "Deactivate") if field == "active" else f"Calibration required = {bool(value)}"
+                            else:
+                                label = ("Clear " if value in ("", None) else "Update ") + field.replace("_", " ")
+                            changed.append(label)
+                        if changed:
+                            changes.append(f"{identifier} · {', '.join(changed)}")
                         connection.execute(
                             f"UPDATE tools SET {', '.join(f'{column} = ?' for column in columns)}, updated_at = ? WHERE id = ?",
                             (*cleaned.values(), _now(), tool_id),
@@ -434,6 +461,9 @@ def import_tools_workbook(workbook_path: str | Path, database_path: str | Path) 
                         updated += 1
                         event = "tool_import_updated"
                     _audit(connection, event, tool_id, cleaned)
+                if confirm and not confirm({"inserted": inserted, "updated": updated}, changes):
+                    connection.rollback()
+                    return None
                 connection.commit()
             except sqlite3.IntegrityError as error:
                 connection.rollback()
